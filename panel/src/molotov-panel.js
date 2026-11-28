@@ -2520,6 +2520,13 @@ class MolotovPanel extends LitElement {
         this._startProgressUpdate();
       });
 
+      // What the player downloads itself tells the ad break search where to read (see played).
+      player.on(window.dashjs.MediaPlayer.events.FRAGMENT_LOADING_COMPLETED, (e) => {
+        if (this._player === player && this._adSkip && e.request && e.request.mediaType === "video" && e.response) {
+          this._adSkip.played(e.request.url, e.response);
+        }
+      });
+
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_STARTED, () => {
         console.log("[Molotov Panel] Playback started");
         this._showPlayOverlay = false;
