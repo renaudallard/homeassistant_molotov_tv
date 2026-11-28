@@ -850,7 +850,8 @@
             // before, came by a seek.
             const PLAYED_AHEAD_S = 20;
             const SETTLE_S = 20;
-            // The most segments the player reads before the manifest is, audio ones among them.
+            // How many of the segments the player reads before the manifest is are kept, the newest,
+            // audio ones among them: those about where a seek from the live point lands.
             const EARLY_MOST = 64;
             const SEEK_S = 5;
             // Segments are read up to this close to the live point, and none that starts closer than
@@ -949,7 +950,7 @@
             let heard = [];
             let heardRanges = [];
             let lastHeard = -Infinity;
-            // The segments the player read before the manifest was, by name with their frame sizes.
+            // The newest segments the player read before the manifest was, by name with their frame sizes.
             let playedEarly = [];
             let heardSegments = 0;
             let playedSegments = new Map();
@@ -1594,8 +1595,8 @@
             }
 
             // A segment the player downloaded itself, from url, whose bytes are data, all of it or its
-            // first ones: in the video, its blacks tell where to read (see planned). Those read before
-            // the manifest are taken once it is. Never throws.
+            // first ones: in the video, its blacks tell where to read (see planned). The newest of those
+            // read before the manifest are taken once it is. Never throws.
             function played(url, data) {
                 try {
                     if (!separating || !data) return;
@@ -1603,8 +1604,12 @@
                     if (sizes === null || sizes.length === 0) return;
                     const name = nameOf(url);
                     const s = playedSegments.get(name);
-                    if (s) took(s, sizes);
-                    else if (playedSegments.size === 0 && playedEarly.length < EARLY_MOST) playedEarly.push({ name, sizes });
+                    if (s) {
+                        took(s, sizes);
+                    } else if (playedSegments.size === 0) {
+                        playedEarly.push({ name, sizes });
+                        if (playedEarly.length > EARLY_MOST) playedEarly.shift();
+                    }
                 } catch (e) {
                     // Without them, all is read about the playhead.
                 }
