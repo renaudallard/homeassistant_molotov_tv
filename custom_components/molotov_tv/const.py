@@ -140,6 +140,12 @@ SEPARATED_CHANNELS = frozenset(
     {"600045", "600058", "600137", "600138", "600021", "600027", "600052", "600006"}
 )
 
+# Paris Première, M6 and T18: a recording's breaks by those blacks are placed by its
+# pictures, from where the programme stops to where it comes back, as checked by eye on
+# every one in November 2026 (as etincelle's Playback.kt). Not TFX, whose programme comes
+# back without its logo for 12 to 20 s.
+PLACED_CHANNELS = frozenset({"600021", "600045", "602425"})
+
 # The receiver reads a channel's pictures for its logo only one every this many seconds, as the
 # service keeps them.
 LIVE_PICTURE_EVERY_S = 4

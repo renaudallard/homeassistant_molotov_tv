@@ -127,6 +127,7 @@ from .const import (
     MEDIA_SEARCH_RESULT_PREFIX,
     MEDIA_TONIGHT_EPG,
     NO_GUESS_CHANNELS,
+    PLACED_CHANNELS,
     SEPARATED_CHANNELS,
 )
 from .coordinator import MolotovEpgCoordinator
@@ -2471,12 +2472,22 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         only add what surrounds them. Whether the channel puts blacks between its
         adverts (separated_breaks). And whether the programme is a recording,
         which the receiver searches only when told so: a replay has no adverts;
-        and the sheets of pictures the service keeps of it, for an older one with
-        none in its stream. The panel gets the same for what it plays itself.
+        on Paris Première, M6 and T18, that its breaks are placed by its pictures
+        (placed_breaks), and the sheets of pictures the service keeps of it, for
+        an older one with none in its stream. The panel gets the same for what it
+        plays itself.
         """
         kind, video_id, _start_over = self._api.parse_asset_ref(asset_ref)
         if kind == "dvr":
             recording: dict[str, Any] = {"recording": True}
+            channel = asset_data.get("channel")
+            channel_id = channel.get("id") if isinstance(channel, dict) else None
+            if (
+                isinstance(channel_id, (str, int))
+                and not isinstance(channel_id, bool)
+                and str(channel_id) in PLACED_CHANNELS
+            ):
+                recording["placed_breaks"] = True
             sheets = parse_sheets(asset_data.get("thumbnails"))
             if sheets is not None:
                 recording["sheets"] = sheets
