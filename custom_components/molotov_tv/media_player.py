@@ -143,6 +143,7 @@ from .helpers import (
     parse_manual_targets,
     parse_papi_search,
     parse_record_actions,
+    parse_sheets,
     split_manual_target,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
@@ -2469,12 +2470,17 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         channel whose stream marks its breaks or that has none, where a guess could
         only add what surrounds them. Whether the channel puts blacks between its
         adverts (separated_breaks). And whether the programme is a recording,
-        which the receiver searches only when told so: a replay has no adverts.
-        The panel gets the same for what it plays itself.
+        which the receiver searches only when told so: a replay has no adverts;
+        and the sheets of pictures the service keeps of it, for an older one with
+        none in its stream. The panel gets the same for what it plays itself.
         """
         kind, video_id, _start_over = self._api.parse_asset_ref(asset_ref)
         if kind == "dvr":
-            return {"recording": True}
+            recording: dict[str, Any] = {"recording": True}
+            sheets = parse_sheets(asset_data.get("thumbnails"))
+            if sheets is not None:
+                recording["sheets"] = sheets
+            return recording
         if kind != "live":
             return {}
         data: dict[str, Any] = {}

@@ -137,6 +137,64 @@ def decode_asset_payload_from_media_id(media_id: str) -> dict[str, Any] | None:
 # --- Timestamp parsing ---
 
 
+def _whole(value: Any) -> int | None:
+    """Value as a whole number not below 0, as JSON gives one; None when it is not."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value < 0 or not float(value).is_integer():
+        return None
+    return int(value)
+
+
+def parse_sheets(thumbnails: Any) -> dict[str, Any] | None:
+    """A recording's sheets of pictures, as its playback answer lists them.
+
+    What the receiver and the panel read an older recording's pictures from, its
+    stream having none: {interval, first, last, across, urls}, picture i counted from
+    the first of the first sheet. None unless they are as seen in November 2026:
+    single rows of as many pictures each, on https.
+    """
+    if not isinstance(thumbnails, dict) or thumbnails.get("type") != "spritesheet":
+        return None
+    interval = thumbnails.get("interval")
+    if (
+        not isinstance(interval, (int, float))
+        or isinstance(interval, bool)
+        or not 0 < interval <= 600
+    ):
+        return None
+    first = _whole(thumbnails.get("start_index"))
+    last = _whole(thumbnails.get("end_index"))
+    if first is None or last is None or last < first:
+        return None
+    sheets = thumbnails.get("sprite_sheets")
+    if not isinstance(sheets, list) or not sheets or not isinstance(sheets[0], dict):
+        return None
+    across = _whole(sheets[0].get("column_count"))
+    if across is None or not 1 <= across <= 100:
+        return None
+    urls: list[str] = []
+    for sheet in sheets:
+        if not isinstance(sheet, dict):
+            return None
+        url = sheet.get("url")
+        if (
+            _whole(sheet.get("column_count")) != across
+            or _whole(sheet.get("row_count")) != 1
+            or not isinstance(url, str)
+            or not url.startswith("https://")
+        ):
+            return None
+        urls.append(url)
+    return {
+        "interval": float(interval),
+        "first": first,
+        "last": last,
+        "across": across,
+        "urls": urls,
+    }
+
+
 def parse_timestamp(value: Any) -> datetime | None:
     """Parse a timestamp from epoch (ms or seconds) or an RFC3339 string."""
     if isinstance(value, str):
