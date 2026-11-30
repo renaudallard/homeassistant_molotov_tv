@@ -141,7 +141,10 @@ def _whole(value: Any) -> int | None:
     """Value as a whole number not below 0, as JSON gives one; None when it is not."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if value < 0 or not float(value).is_integer():
+    # Only a float can hold a fraction, and an integer too large for one would not convert.
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    if value < 0:
         return None
     return int(value)
 
