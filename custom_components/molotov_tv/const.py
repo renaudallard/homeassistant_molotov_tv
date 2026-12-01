@@ -146,6 +146,14 @@ SEPARATED_CHANNELS = frozenset(
 # back without its logo for 12 to 20 s.
 PLACED_CHANNELS = frozenset({"600021", "600045", "602425"})
 
+# Live: Paris Première, M6, Gulli, Canal J, TIJI and AB 1, where every break the
+# pictures placed over a morning in December 2026 landed before the programme (as
+# etincelle's Playback.kt). Not Toute l'Histoire, whose documentaries open with the
+# logo hidden under an animation, nor Automoto, with too few breaks to tell.
+LIVE_PLACED_CHANNELS = frozenset(
+    {"600021", "600045", "600058", "600137", "600138", "600006"}
+)
+
 # The receiver reads a channel's pictures for its logo only one every this many seconds, as the
 # service keeps them.
 LIVE_PICTURE_EVERY_S = 4

@@ -106,6 +106,7 @@ from .const import (
     CUSTOM_RECEIVER_APP_ID,
     DOMAIN,
     LIVE_PICTURE_EVERY_S,
+    LIVE_PLACED_CHANNELS,
     MAX_CONCURRENT_STREAMS,
     MEDIA_CAST_PREFIX,
     MEDIA_CHANNEL_PREFIX,
@@ -2470,9 +2471,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         answer gives, which the receiver reads for the channel's logo; not for a
         channel whose stream marks its breaks or that has none, where a guess could
         only add what surrounds them. Whether the channel puts blacks between its
-        adverts (separated_breaks), and on Paris Première and M6 that the breaks
-        they give end just before the pictures show the programme back
-        (placed_breaks).
+        adverts (separated_breaks), and on Paris Première, M6, Gulli, Canal J,
+        TIJI and AB 1 that the breaks they give end just before the pictures show
+        the programme back (placed_breaks).
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts; on Paris Première, M6 and T18, that
         its breaks are placed by its pictures (placed_breaks), and the sheets of
@@ -2500,9 +2501,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # M6 and Gulli give their breaks away by the blacks between adverts.
         if video_id in SEPARATED_CHANNELS:
             data["separated_breaks"] = True
-            # Paris Première and M6: they end just before the pictures show the
-            # programme back, as those blacks can run on into it.
-            if video_id in PLACED_CHANNELS:
+            # Paris Première, M6, Gulli, Canal J, TIJI and AB 1: they end just
+            # before the pictures show the programme back, as those blacks can run
+            # on into it.
+            if video_id in LIVE_PLACED_CHANNELS:
                 data["placed_breaks"] = True
         if video_id in NO_GUESS_CHANNELS:
             return data
