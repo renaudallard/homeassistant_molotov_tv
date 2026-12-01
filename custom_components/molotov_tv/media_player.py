@@ -2471,7 +2471,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         channel whose stream marks its breaks or that has none, where a guess could
         only add what surrounds them. Whether the channel puts blacks between its
         adverts (separated_breaks), and on Paris Première and M6 that the breaks
-        they give end where the pictures show the programme back (placed_breaks).
+        they give end just before the pictures show the programme back
+        (placed_breaks).
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts; on Paris Première, M6 and T18, that
         its breaks are placed by its pictures (placed_breaks), and the sheets of
@@ -2499,8 +2500,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # M6 and Gulli give their breaks away by the blacks between adverts.
         if video_id in SEPARATED_CHANNELS:
             data["separated_breaks"] = True
-            # Paris Première and M6: they end where the pictures show the programme
-            # back, as those blacks can run on into it.
+            # Paris Première and M6: they end just before the pictures show the
+            # programme back, as those blacks can run on into it.
             if video_id in PLACED_CHANNELS:
                 data["placed_breaks"] = True
         if video_id in NO_GUESS_CHANNELS:
