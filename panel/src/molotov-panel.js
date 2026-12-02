@@ -2303,6 +2303,7 @@ class MolotovPanel extends LitElement {
           // What the ad break search needs, as the receiver is given it.
           breakSearch: {
             live_thumbnails_url: myStream.live_thumbnails_url,
+            tail_thumbnails_url: myStream.tail_thumbnails_url,
             recording: myStream.recording,
             separated_breaks: myStream.separated_breaks,
             placed_breaks: myStream.placed_breaks,

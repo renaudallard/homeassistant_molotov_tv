@@ -133,6 +133,12 @@ NO_GUESS_CHANNELS = frozenset(
     }
 )
 
+# TF1, TMC, TFX, TF1 Séries Films and LCI: their marks cover only the adverts the service
+# puts in, and the channel's own adverts, trailers and sponsors' cards follow, which the
+# custom receiver and the panel read in the pictures about each mark's end, given as
+# tail_thumbnails_url (as etincelle's Playback.kt).
+TAIL_CHANNELS = frozenset({"600046", "600036", "600040", "600067", "600005"})
+
 # M6, Gulli, Canal J, TIJI, Paris Première, Automoto, Toute l'Histoire and AB 1:
 # 0.48 s of black between two adverts, which the custom receiver and the panel
 # find the breaks by (as etincelle's Playback.kt). Not W9 or 6ter.

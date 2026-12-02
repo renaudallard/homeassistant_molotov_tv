@@ -130,6 +130,7 @@ from .const import (
     NO_GUESS_CHANNELS,
     PLACED_CHANNELS,
     SEPARATED_CHANNELS,
+    TAIL_CHANNELS,
 )
 from .coordinator import MolotovEpgCoordinator
 from .helpers import (
@@ -2470,10 +2471,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         A live channel's pictures, one every few seconds at an address the playback
         answer gives, which the receiver reads for the channel's logo; not for a
         channel whose stream marks its breaks or that has none, where a guess could
-        only add what surrounds them. Whether the channel puts blacks between its
-        adverts (separated_breaks), and on Paris Première, M6, Gulli, Canal J,
-        TIJI and AB 1 that the breaks they give end just before the pictures show
-        the programme back (placed_breaks).
+        only add what surrounds them, but on TF1, TMC, TFX, TF1 Séries Films and LCI
+        as tail_thumbnails_url, which the receiver reads about each mark's end only,
+        for the channel's own adverts and trailers after it. Whether the channel
+        puts blacks between its adverts (separated_breaks), and on Paris Première,
+        M6, Gulli, Canal J, TIJI and AB 1 that the breaks they give end just before
+        the pictures show the programme back (placed_breaks).
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts; on Paris Première, M6 and T18, that
         its breaks are placed by its pictures (placed_breaks), and the sheets of
@@ -2506,7 +2509,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             # on into it.
             if video_id in LIVE_PLACED_CHANNELS:
                 data["placed_breaks"] = True
-        if video_id in NO_GUESS_CHANNELS:
+        tails = video_id in TAIL_CHANNELS
+        if video_id in NO_GUESS_CHANNELS and not tails:
             return data
         thumbnails = asset_data.get("thumbnails")
         if not isinstance(thumbnails, dict) or thumbnails.get("type") != "timestamp":
@@ -2515,7 +2519,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if not isinstance(base_url, str) or not base_url.startswith("https://"):
             return data
         if thumbnails.get("interval") == LIVE_PICTURE_EVERY_S:
-            data["live_thumbnails_url"] = base_url
+            data["tail_thumbnails_url" if tails else "live_thumbnails_url"] = base_url
         return data
 
     def _playhead_custom_data(
