@@ -105,6 +105,7 @@ from .const import (
     CONTENT_TYPE_HLS,
     CUSTOM_RECEIVER_APP_ID,
     DOMAIN,
+    EDGE_JOINED_CHANNELS,
     LIVE_PICTURE_EVERY_S,
     LIVE_PLACED_CHANNELS,
     MAX_CONCURRENT_STREAMS,
@@ -2477,6 +2478,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         puts blacks between its adverts (separated_breaks), and on Paris Première,
         M6, Gulli, Canal J, TIJI, AB 1 and Automoto that the breaks they give end
         just before the pictures show the programme back (placed_breaks).
+        On M6, Gulli and Paris Première, live or recorded, that such a black is
+        joined where the edge between two segments cuts it (edge_joined).
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts; on Paris Première, M6 and T18, that
         its breaks are placed by its pictures (placed_breaks), and the sheets of
@@ -2488,12 +2491,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             recording: dict[str, Any] = {"recording": True}
             channel = asset_data.get("channel")
             channel_id = channel.get("id") if isinstance(channel, dict) else None
-            if (
-                isinstance(channel_id, (str, int))
-                and not isinstance(channel_id, bool)
-                and str(channel_id) in PLACED_CHANNELS
-            ):
-                recording["placed_breaks"] = True
+            if isinstance(channel_id, (str, int)) and not isinstance(channel_id, bool):
+                if str(channel_id) in PLACED_CHANNELS:
+                    recording["placed_breaks"] = True
+                if str(channel_id) in EDGE_JOINED_CHANNELS:
+                    recording["edge_joined"] = True
             sheets = parse_sheets(asset_data.get("thumbnails"))
             if sheets is not None:
                 recording["sheets"] = sheets
@@ -2504,6 +2506,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # M6 and Gulli give their breaks away by the blacks between adverts.
         if video_id in SEPARATED_CHANNELS:
             data["separated_breaks"] = True
+            if video_id in EDGE_JOINED_CHANNELS:
+                data["edge_joined"] = True
             # Paris Première, M6, Gulli, Canal J, TIJI, AB 1 and Automoto: they end
             # just before the pictures show the programme back, as those blacks can
             # run on into it.

@@ -146,6 +146,11 @@ SEPARATED_CHANNELS = frozenset(
     {"600045", "600058", "600137", "600138", "600021", "600027", "600052", "600006"}
 )
 
+# M6, Gulli and Paris Première: a black cut in two by the edge between two segments is
+# joined across it, live or in a recording (as etincelle's Playback.kt). Not yet the
+# other channels with blacks, where those so joined were not looked at.
+EDGE_JOINED_CHANNELS = frozenset({"600045", "600058", "600021"})
+
 # Paris Première, M6 and T18: a recording's breaks by those blacks are placed by its
 # pictures, from where the programme stops to where it comes back, as checked by eye on
 # every one in November 2026 (as etincelle's Playback.kt). Not TFX, whose programme comes
