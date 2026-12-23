@@ -2478,8 +2478,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         puts blacks between its adverts (separated_breaks), and on Paris Première,
         M6, Gulli, Canal J, TIJI, AB 1 and Automoto that the breaks they give end
         just before the pictures show the programme back (placed_breaks).
-        On M6, Gulli and Paris Première, live or recorded, that such a black is
-        joined where the edge between two segments cuts it (edge_joined).
+        On M6, Gulli, Paris Première, AB 1, Automoto and Toute l'Histoire, live or
+        recorded, that such a black is joined where the edge between two segments
+        cuts it (edge_joined).
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts; on Paris Première, M6 and T18, that
         its breaks are placed by its pictures (placed_breaks), and the sheets of
