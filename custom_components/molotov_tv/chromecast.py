@@ -52,6 +52,10 @@ _LOGGER = logging.getLogger(__name__)
 # Timeout for blocking Chromecast operations (seconds)
 CAST_CONNECT_TIMEOUT = 30
 CAST_MEDIA_TIMEOUT = 15
+CAST_STATUS_TIMEOUT = 5
+# Longer than pychromecast takes to notice that a device is gone (25 s): one
+# still connected after that is there.
+CAST_QUIT_TIMEOUT = 30
 
 # Connection management
 MAX_ACTIVE_CASTS = 5  # Maximum number of cached cast connections
@@ -711,34 +715,18 @@ def _cast_switch_media_blocking(
         return False
 
 
-def get_cast_position(host: str) -> tuple[float, float] | None:
-    """Get current playback position and duration from cast.
-
-    Returns (position, duration) tuple or None if not available.
-    """
+def get_cast_duration(host: str) -> float | None:
+    """The duration of what was cast last, None until it is loaded."""
     conn = get_cast_connection(host)
     if not conn:
         return None
-
-    try:
-        status = conn.cast.media_controller.status
-        # With the time played since: the device gives its position on player
-        # events only.
-        position = status.adjusted_current_time if status else None
-        if position is not None:
-            duration = status.duration if status.duration else 0.0
-            return (float(position), float(duration))
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.debug("Failed to get cast position: %s", err)
-
-    return None
-
-
-async def async_get_cast_position(
-    hass: HomeAssistant, host: str
-) -> tuple[float, float] | None:
-    """Get current playback position asynchronously."""
-    return await hass.async_add_executor_job(get_cast_position, host)
+    status = conn.cast.media_controller.status
+    # While it loads, the duration is still that of what played before
+    if status.content_id != conn.last_asset_url or not (
+        status.player_is_playing or status.player_is_paused
+    ):
+        return None
+    return status.duration if status.duration and status.duration > 0 else None
 
 
 def get_cast_volume(host: str) -> tuple[float, bool] | None:
@@ -781,9 +769,9 @@ async def async_cast_play(hass: HomeAssistant, host: str) -> bool:
     return await hass.async_add_executor_job(_cast_control, host, "play")
 
 
-async def async_cast_stop(hass: HomeAssistant, host: str) -> None:
-    """Stop playback on a Chromecast."""
-    await hass.async_add_executor_job(_cast_control, host, "stop")
+async def async_cast_stop(hass: HomeAssistant, host: str) -> bool:
+    """Stop playback on a Chromecast. Returns True if it did."""
+    return await hass.async_add_executor_job(_cast_stop, host)
 
 
 async def async_cast_seek(hass: HomeAssistant, host: str, position: float) -> bool:
@@ -893,6 +881,68 @@ def _cast_select_track(host: str, track_id: int) -> None:
         _LOGGER.error("Failed to select track: %s", err)
 
 
+def _takes_commands(conn: CastConnection) -> bool:
+    """Whether what plays is known, to send it a command.
+
+    Without a media status pychromecast sends none. Just after a cast it is
+    still that of what played before, whose commands the device refuses, or
+    says that it was interrupted.
+    """
+    status = conn.cast.media_controller.status
+    return (
+        status.media_session_id is not None
+        and status.idle_reason != "INTERRUPTED"
+        and (
+            status.content_id == conn.last_asset_url
+            or time.time() - conn.timestamp > CAST_STATUS_TIMEOUT
+        )
+    )
+
+
+def _wait_for_our_app(conn: CastConnection, action: str) -> bool:
+    """Wait until [action] can be sent to our app, False if another one runs.
+
+    What the device says of its apps and media is lost with the connection, and
+    comes back a moment after it.
+    """
+    deadline = time.monotonic() + CAST_STATUS_TIMEOUT
+    while True:
+        link = conn.cast.socket_client
+        # Changes before the session that a stop is meant for
+        status = link.receiver_controller.status
+        if status is not None:
+            if status.app_id != conn.app_id:
+                return False
+            if action == "stop":
+                ready = link.session_id == status.session_id
+            else:
+                ready = _takes_commands(conn)
+            if ready:
+                return True
+        if link.is_stopped or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    if status is None:
+        raise MolotovCastError("the device does not say what it runs")
+    return True
+
+
+def _cast_stop(host: str) -> bool:
+    conn = get_cast_connection(host)
+    connected = is_cast_connected(host)
+    if _cast_control(host, "stop"):
+        return True
+    # Lost before the stop, but only noticed by it: once more on a new connection,
+    # unless a new cast has replaced it
+    return (
+        connected
+        and not is_cast_connected(host)
+        and (_attempt_reconnect(host, 1) or is_cast_connected(host))
+        and get_cast_connection(host) is conn
+        and _cast_control(host, "stop")
+    )
+
+
 def _cast_control(host: str, action: str, *args: Any) -> bool:
     """Execute a control action on a Chromecast. Returns True if successful."""
     conn = get_cast_connection(host)
@@ -905,19 +955,24 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         _LOGGER.warning("Cast connection lost for %s, attempting reconnect", host)
         _notify_connection_status(host, False)
 
-        if _attempt_reconnect(host):
-            _LOGGER.info("Reconnected to %s, retrying %s", host, action)
-            # Refresh connection reference after reconnect
-            conn = get_cast_connection(host)
-            if not conn:
-                return False
-        else:
+        # Or by pychromecast itself meanwhile, whatever app runs there now
+        if not _attempt_reconnect(host) and not is_cast_connected(host):
             # The connection is kept: pychromecast goes on trying by itself.
             _LOGGER.error("Failed to reconnect to %s, cannot %s", host, action)
             return False
+        if get_cast_connection(host) is not conn:
+            _LOGGER.info("Cast to %s replaced meanwhile, no %s", host, action)
+            return False
+        _LOGGER.info("Reconnected to %s, retrying %s", host, action)
 
-    cast = conn.cast
     try:
+        ours = action.startswith(("volume", "mute")) or _wait_for_our_app(conn, action)
+        if not ours and action != "stop":
+            _LOGGER.warning("Our app no longer runs on %s, cannot %s", host, action)
+            return False
+
+        # Read after the wait: another command may have reconnected meanwhile
+        cast = conn.cast
         mc = cast.media_controller
         _LOGGER.debug("Executing %s on %s", action, host)
 
@@ -926,7 +981,11 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         elif action == "play":
             mc.play()
         elif action == "stop":
-            mc.stop()
+            # Another app is left alone: ours plays nothing any more. Ours is
+            # closed, as it does itself on a media stop, which would be refused
+            # while another film loads.
+            if ours:
+                cast.quit_app(timeout=CAST_QUIT_TIMEOUT)
             _notify_connection_status(host, False)
             remove_active_cast(host, conn)
         elif action == "seek" and args:

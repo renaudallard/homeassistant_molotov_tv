@@ -34,6 +34,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -91,10 +92,10 @@ from .chromecast import (
     async_cast_volume_down,
     async_cast_volume_up,
     async_check_cast_health,
-    async_get_cast_position,
     async_get_cast_volume,
     async_is_our_app_running,
     get_cast_connection,
+    get_cast_duration,
     register_connection_callback,
     remove_active_cast,
     unregister_connection_callback,
@@ -201,6 +202,17 @@ class CastSessionState:
     # Where the custom receiver offers to skip the ad break playback is in
     # (media time, s); None when it offers none.
     skip_to: float | None = None
+
+    def read_duration(self) -> None:
+        """Take the duration given before anything listened for it.
+
+        Until it or a status comes, nothing says that playback has started, and
+        the time that passes is not counted as played.
+        """
+        duration = get_cast_duration(self.host)
+        if duration is not None and self.position_updated_at is None:
+            self.duration = duration
+            self.position_updated_at = dt_util.utcnow()
 
     def position_reached(self) -> float | None:
         """The position now, or when the device was last seen if it is lost.
@@ -312,7 +324,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._local_streams: dict[str, dict[str, Any]] = {}
         # Legacy single stream ID for cast-initiated slots
         self._stream_id: str | None = None
-        # Held during a cast, by host: the next one to it waits its turn.
+        # Held by host while a cast starts or stops: the next waits its turn.
         self._cast_turns: dict[str, asyncio.Lock] = {}
         # Set once the entity is being removed so late cast-thread callbacks
         # scheduled onto the loop become no-ops.
@@ -486,24 +498,25 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._active_cast_target = None
                 self._attr_state = MediaPlayerState.IDLE
 
-        # Save resume position if applicable
         if finished and session.content_id:
             await self._resume_store.async_clear_position(session.content_id)
-        elif (
-            session.content_id
-            and not session.is_live
-            and position is not None
-            and session.duration is not None
-        ):
+        else:
+            await self._async_save_position(session, position)
+
+        self.async_write_ha_state()
+
+    async def _async_save_position(
+        self, session: CastSessionState, position: float | None
+    ) -> None:
+        """Save [position] in what [session] plays, to resume it from there."""
+        if session.content_id and not session.is_live and position is not None:
             await self._resume_store.async_save_position(
                 session.content_id,
                 position,
-                session.duration,
+                session.duration or 0.0,
                 session.title,
                 session.credits_sec,
             )
-
-        self.async_write_ha_state()
 
     async def _async_start_health_monitor_for(self, session: CastSessionState) -> None:
         """Start periodic cast health monitoring for a session."""
@@ -858,6 +871,25 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         await self._async_play_local(media_id)
 
+    async def _async_in_turn(
+        self, host: str, work: Callable[[], Awaitable[None]]
+    ) -> None:
+        """Do [work] once nothing else starts or stops a cast on [host].
+
+        Once begun it goes on even if the caller is cancelled, as the thread it
+        waits for does: the next one has to wait for that too.
+        """
+        lock = self._cast_turns.setdefault(host, asyncio.Lock())
+        await lock.acquire()
+
+        async def turn() -> None:
+            try:
+                await work()
+            finally:
+                lock.release()
+
+        await asyncio.shield(self.hass.async_create_task(turn()))
+
     async def _async_cast_or_switch(
         self,
         media_id: str,
@@ -867,7 +899,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Cast media, using quick switch if already connected to same target."""
         asked_at = time.monotonic()
         host = self._resolve_cast_target(target) or target
-        async with self._cast_turns.setdefault(host, asyncio.Lock()):
+
+        async def cast() -> None:
             session = self._cast_sessions.get(host)
             if (
                 session
@@ -889,6 +922,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             session = self._cast_sessions.get(host)
             if session:
                 session.cast_at = time.monotonic()
+
+        await self._async_in_turn(host, cast)
 
     async def _async_try_quick_switch(
         self, media_id: str, receiver_type: str, target_host: str
@@ -949,7 +984,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.credits_sec = custom_data.get("credits_sec")
                 session.position = 0.0
                 session.duration = None
-                session.position_updated_at = dt_util.utcnow()
+                session.position_updated_at = None
+                session.read_duration()
                 session.player_state = MediaPlayerState.PLAYING
                 # Set as focused cast
                 self._active_cast_target = target_host
@@ -2170,7 +2206,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 is_live=is_live,
                 credits_sec=custom_data.get("credits_sec"),
                 position=0.0,
-                position_updated_at=dt_util.utcnow(),
                 connected=True,
                 player_state=MediaPlayerState.PLAYING,
                 stream_id=cast_slot_id,
@@ -2210,6 +2245,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._make_cast_status_handler(resolved_target),
                 self._make_ad_skip_handler(resolved_target),
             )
+            session.read_duration()
 
             # Check for resume position (VOD only), unless asked from its start.
             payload = decode_asset_payload_from_media_id(media_id) or {}
@@ -2314,7 +2350,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not await async_cast_play(self.hass, session.host):
                 return
             session.player_state = MediaPlayerState.PLAYING
-            self._attr_state = MediaPlayerState.PLAYING
+            if session is self._focused_session:
+                self._attr_state = MediaPlayerState.PLAYING
             self.async_write_ha_state()
         elif self._local_streams:
             self._attr_state = MediaPlayerState.PLAYING
@@ -2327,7 +2364,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not await async_cast_pause(self.hass, session.host):
                 return
             session.player_state = MediaPlayerState.PAUSED
-            self._attr_state = MediaPlayerState.PAUSED
+            if session is self._focused_session:
+                self._attr_state = MediaPlayerState.PAUSED
             self.async_write_ha_state()
         elif self._local_streams:
             self._attr_state = MediaPlayerState.PAUSED
@@ -2337,27 +2375,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Stop the focused cast session and/or local stream."""
         session = self._focused_session
         if session:
-            # Save position for resume (needs a content id to key the store by)
-            if not session.is_live and session.content_id:
-                position_data = await async_get_cast_position(self.hass, session.host)
-                if position_data:
-                    position, duration = position_data
-                    _LOGGER.debug(
-                        "Saving position %.1f/%.1f for %s",
-                        position,
-                        duration,
-                        session.content_id,
-                    )
-                    await self._resume_store.async_save_position(
-                        session.content_id,
-                        position,
-                        duration,
-                        session.title,
-                        session.credits_sec,
-                    )
+            host = session.host
 
-            await async_cast_stop(self.hass, session.host)
-            await self._async_end_session(session, "Stopped by user")
+            async def stop() -> None:
+                # What plays now: a new cast may have replaced it meanwhile
+                playing = self._cast_sessions.get(host)
+                if playing:
+                    await self._async_stop_session(playing)
+
+            await self._async_in_turn(host, stop)
 
         # Also stop all local streams if present
         if self._local_streams:
@@ -2367,6 +2393,18 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not self._cast_sessions:
                 self._attr_state = MediaPlayerState.IDLE
             self.async_write_ha_state()
+
+    async def _async_stop_session(self, session: CastSessionState) -> None:
+        """Stop what [session] plays and end it."""
+        # Before the stop, whose status clears it. The session's own: the device
+        # may not have given it yet after a reconnection.
+        await self._async_save_position(session, session.position_reached())
+
+        stopped = await async_cast_stop(self.hass, session.host)
+        # Kept while the device plays on, for another try
+        if stopped or not await async_check_cast_health(self.hass, session.host):
+            session.position = None  # Saved already
+            await self._async_end_session(session, "Stopped by user")
 
     async def async_media_next_track(self) -> None:
         """Skip forward 30 seconds."""
