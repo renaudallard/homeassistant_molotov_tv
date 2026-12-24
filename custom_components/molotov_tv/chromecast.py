@@ -937,15 +937,15 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
             cast.set_volume_muted(args[0])
         elif action == "skip_forward" and args:
             status = mc.status
-            if status and status.current_time is not None:
-                new_pos = status.current_time + args[0]
+            if status and status.adjusted_current_time is not None:
+                new_pos = status.adjusted_current_time + args[0]
                 mc.seek(new_pos)
             else:
                 _LOGGER.warning("Cannot skip forward: no current position")
         elif action == "skip_back" and args:
             status = mc.status
-            if status and status.current_time is not None:
-                new_pos = max(0, status.current_time - args[0])
+            if status and status.adjusted_current_time is not None:
+                new_pos = max(0, status.adjusted_current_time - args[0])
                 mc.seek(new_pos)
             else:
                 _LOGGER.warning("Cannot skip back: no current position")
