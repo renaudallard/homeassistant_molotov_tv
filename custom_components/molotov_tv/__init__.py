@@ -152,8 +152,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except MolotovAuthError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
     except MolotovApiError as err:
-        _LOGGER.error("Failed to set up Molotov TV: %s", err)
-        raise
+        # The backend is out of reach or fails: Home Assistant tries again.
+        raise ConfigEntryNotReady(str(err)) from err
 
     coordinator = MolotovEpgCoordinator(hass, api)
     await coordinator.async_config_entry_first_refresh()

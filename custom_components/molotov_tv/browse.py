@@ -424,7 +424,7 @@ async def async_fetch_channel_catch_up(
     try:
         data = await api.async_get_program_details(channel_id, kind="channel", tab=None)
     except MolotovApiError as err:
-        _LOGGER.debug("Failed to fetch channel replays for %s: %s", channel_id, err)
+        _LOGGER.warning("Failed to fetch channel replays for %s: %s", channel_id, err)
         return [], None
     assets = parse_papi_channel_replays(data, api)
     _LOGGER.debug("Found %d replays for channel %s", len(assets), channel_id)

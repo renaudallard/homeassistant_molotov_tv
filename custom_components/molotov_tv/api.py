@@ -45,7 +45,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote, urljoin
 
-from aiohttp import ClientResponseError, ClientSession, ClientTimeout
+from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeout
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -927,6 +927,10 @@ class MolotovApi:
                 ) from err
             raise MolotovApiError(
                 f"Backend API request failed: {method} {url} ({err.status})"
+            ) from err
+        except (ClientError, TimeoutError) as err:
+            raise MolotovApiError(
+                f"Backend out of reach: {method} {url} ({str(err) or type(err).__name__})"
             ) from err
         except Exception as err:
             _LOGGER.exception("Backend API request crashed: %s %s", method, url)
