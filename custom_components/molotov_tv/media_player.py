@@ -386,7 +386,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # config-entry reloads).
         for session in list(self._cast_sessions.values()):
             await self._async_stop_health_monitor_for(session)
-            await self.hass.async_add_executor_job(remove_active_cast, session.host)
+            remove_active_cast(session.host)
         self._cast_sessions.clear()
 
     def _on_cast_connection_change(self, host: str, connected: bool) -> None:

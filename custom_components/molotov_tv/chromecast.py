@@ -143,14 +143,18 @@ class MediaStatusListener:
 
 
 def _disconnect_casts(casts: list[Any]) -> None:
-    """Disconnect cast objects, ignoring errors.
+    """Tell cast objects to disconnect, without waiting, ignoring errors.
 
-    Must be called WITHOUT _cast_lock held: disconnect() is a blocking socket
-    teardown and would otherwise serialise every other cast operation.
+    The thread of each ends by itself, up to 30 s later when the device does
+    not answer. An unload that waited for it could be cancelled meanwhile,
+    which leaves the entry stuck until a restart. Called without _cast_lock
+    held.
     """
     for cast in casts:
         try:
-            cast.disconnect()
+            cast.disconnect(timeout=0)
+        except TimeoutError:
+            pass
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Failed to disconnect: %s", err)
 

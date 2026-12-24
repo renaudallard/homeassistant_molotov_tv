@@ -145,7 +145,7 @@ L'intégration surveille automatiquement la connexion avec vos Chromecasts penda
 *   **Vérification périodique :** La connexion est vérifiée toutes les 30 secondes pour chaque cast actif.
 *   **Reconnexion automatique :** En cas de perte de connexion, l'intégration tente de se reconnecter automatiquement (jusqu'à 3 tentatives).
 *   **Détection de prise de contrôle :** Si une autre application (YouTube, Netflix, etc.) prend le contrôle d'un Chromecast, la session Molotov correspondante se termine proprement sans tentative de reconnexion inutile.
-*   **Arrêt intelligent :** Si un Chromecast est éteint ou inaccessible, l'intégration arrête automatiquement les tentatives de connexion après les échecs de reconnexion.
+*   **Arrêt intelligent :** Si un Chromecast est éteint ou inaccessible, l'intégration arrête automatiquement les tentatives de connexion après les échecs de reconnexion. Il ne retarde pas non plus un rechargement de l'intégration.
 *   **Attributs d'état :** Les attributs suivants sont exposés pendant le casting :
     *   `cast_target` : L'adresse IP du Chromecast ayant le focus.
     *   `cast_connected` : `true` si la connexion du cast focalisé est active, `false` sinon.
