@@ -175,7 +175,7 @@ L'intégration mémorise automatiquement votre position pour le contenu VOD (rep
 *   **Encodage des entrées :** Les requêtes de recherche sont correctement encodées (URL-encoding) avant d'être envoyées à l'API pour éviter toute injection de paramètres.
 *   **HTTPS uniquement :** Toutes les communications avec l'API Molotov utilisent HTTPS.
 *   **Pas de mot de passe :** Le compte est relié par un code, comme un téléviseur ; l'intégration ne connaît pas le mot de passe (une intégration configurée avant par mot de passe le garde jusqu'à sa prochaine liaison par code).
-*   **Jeton de session :** Le jeton de rafraîchissement de la session est conservé dans la configuration de l'intégration, dans le stockage de Home Assistant, pour rouvrir la session après un redémarrage sans rien demander ; le jeton d'accès reste en mémoire.
+*   **Jeton de session :** Le jeton de rafraîchissement de la session est conservé dans la configuration de l'intégration, dans le stockage de Home Assistant, pour rouvrir la session après un redémarrage sans rien demander ; le jeton d'accès reste en mémoire. Un arrêt ou un rechargement pendant un renouvellement attend la réponse de Molotov (20 s au plus), qui contient le nouveau jeton.
 *   **Récepteur personnalisé :** Pour envoyer la position de lecture à Molotov, il reçoit le token d'accès de la session, et seulement pour une adresse de Molotov (fubo.tv ou molotov.tv). Il garde ce token, comme le jeton DRM, hors de l'état que le Chromecast donne aux autres appareils du réseau.
 
 ## 🏗️ Architecture

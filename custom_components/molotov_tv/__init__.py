@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib
 import logging
@@ -37,8 +38,9 @@ from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.panel_custom import async_register_panel
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import MolotovApi, MolotovApiError, MolotovAuthError
@@ -63,9 +65,37 @@ from .storage import ResumePositionStore
 
 _LOGGER = logging.getLogger(__name__)
 
+# The last client of each entry, kept past its unload.
+DATA_CLIENTS = f"{DOMAIN}_clients"
+
+
+@callback
+def _async_clients(hass: HomeAssistant) -> dict[str, MolotovApi]:
+    """Return the last client of each entry, to be closed at a stop."""
+    if DATA_CLIENTS in hass.data:
+        return hass.data[DATA_CLIENTS]
+    clients: dict[str, MolotovApi] = {}
+    hass.data[DATA_CLIENTS] = clients
+
+    async def close_at_stop(_event: Event) -> None:
+        # A stop waits for its listeners, not for the requests already running.
+        for api in clients.values():
+            api.close()
+        await asyncio.gather(*(api.async_settle() for api in clients.values()))
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, close_at_stop)
+    return clients
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Molotov TV from a config entry."""
+
+    clients = _async_clients(hass)
+    if previous := clients.get(entry.entry_id):
+        # A renewal may outlast the unload, and its answer holds the refresh
+        # token to go on with. Waiting here and not in the unload: an unload
+        # that is cancelled leaves the entry stuck until a restart.
+        await previous.async_settle()
 
     data = entry.data
     # An account linked by code has neither email nor password, only its
@@ -83,13 +113,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         environment = DEFAULT_ENVIRONMENT
     session = async_get_clientsession(hass)
 
+    kept_token = data.get(CONF_REFRESH_TOKEN)
+
     @callback
     def keep_refresh_token(token: str) -> None:
+        nonlocal kept_token
+        # Linked again while a renewal was under way: the new token stays.
+        if entry.data.get(CONF_REFRESH_TOKEN) != kept_token:
+            return
+        kept_token = token
         # The next start opens its session with it, without signing in: an
         # account that asks for a code by email could not sign in unattended.
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_REFRESH_TOKEN: token}
         )
+
+    # A stop under way would not wait for the renewal this client starts with.
+    if hass.is_stopping:
+        raise ConfigEntryNotReady("Home Assistant is stopping")
 
     api = MolotovApi(
         session,
@@ -102,6 +143,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         on_refresh_token=keep_refresh_token,
         profile_id=entry.options.get(CONF_PROFILE),
     )
+
+    clients[entry.entry_id] = api
+    entry.async_on_unload(api.close)
 
     try:
         await api.async_start_session()
@@ -183,3 +227,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not hass.data[DOMAIN]:
             async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Forget the client of a removed entry."""
+    _async_clients(hass).pop(entry.entry_id, None)

@@ -118,6 +118,13 @@ def _epg_next_offset(page: dict[str, Any]) -> int | None:
     return None
 
 
+def _retrieve_error(task: asyncio.Task[bool]) -> None:
+    """Read a task's error, or asyncio logs it when no caller is left to."""
+
+    if not task.cancelled():
+        task.exception()
+
+
 def _rfc3339(value: datetime) -> str:
     """Format a datetime as the RFC3339 UTC string /epg requires."""
     return value.astimezone(dt_util.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -249,6 +256,9 @@ class MolotovApi:
             device_id=self._device_id, refresh_token=refresh_token
         )
         self._lock = asyncio.Lock()
+        # The renewal under way, or the last one (see _async_refresh).
+        self._renewal: asyncio.Task[bool] | None = None
+        self._closed = False
         # The device id the last link code was asked for with (see
         # async_request_link_code).
         self._link_device_id = device_id
@@ -359,6 +369,9 @@ class MolotovApi:
         access_token = tokens.get("access_token")
         if not access_token:
             raise MolotovAuthError("Login response did not include access token")
+        if self._closed:
+            # The client that follows signs in by itself.
+            raise MolotovApiError("Sign-in dropped: the client is closed")
         self._set_tokens(access_token, tokens.get("refresh_token"))
         await self._async_load_user()
 
@@ -479,6 +492,12 @@ class MolotovApi:
                     if await self._async_refresh(refresh_token):
                         return
                 except MolotovAuthError as err:
+                    if self._closed:
+                        # A new link may have replaced the token meanwhile: the
+                        # client that follows finds out whether it is accepted.
+                        raise MolotovApiError(
+                            "Session not renewed: the client is closed"
+                        ) from err
                     # A transient backend error is not an auth problem and
                     # propagates; only a rejected token falls through.
                     _LOGGER.debug("Refresh token rejected: %s", err)
@@ -492,6 +511,36 @@ class MolotovApi:
             await self._async_login()
 
     async def _async_refresh(self, refresh_token: str) -> bool:
+        """Renew the tokens in a task of its own; the caller holds the lock.
+
+        The backend hands out a new refresh token with each renewal, so the
+        answer has to be kept even when the caller is cancelled meanwhile. The
+        next caller then waits for the same renewal.
+        """
+
+        renewal = self._renewal
+        if renewal is None or renewal.done():
+            if self._closed:
+                raise MolotovApiError("Session not renewed: the client is closed")
+            renewal = asyncio.create_task(self._async_exchange(refresh_token))
+            renewal.add_done_callback(_retrieve_error)
+            self._renewal = renewal
+        # Unlike awaiting the task, this leaves it running when cancelled.
+        await asyncio.wait({renewal})
+        return renewal.result()
+
+    def close(self) -> None:
+        """Start no other renewal: the client that follows has the same token."""
+
+        self._closed = True
+
+    async def async_settle(self) -> None:
+        """Wait for the renewal under way, if any."""
+
+        if self._renewal is not None:
+            await asyncio.wait({self._renewal})
+
+    async def _async_exchange(self, refresh_token: str) -> bool:
         """Exchange the refresh token for a fresh access token."""
 
         data = await self._request(

@@ -43,7 +43,7 @@ app does the same thing with a UUID it keeps in its `DEVICE_PREFS` store.
 | Concern | Call |
 |---|---|
 | Login | `PUT /v2/signin {username,password}` (username is the account email; tokens arrive in a `{type,payload}` envelope) then `GET /user` (id + `profiles[0].id`) |
-| Refresh | `POST /refresh` (refresh token as Bearer); a 401 refreshes once and retries, and a rejected refresh token opens a new session with the stored credentials |
+| Refresh | `POST /refresh` (refresh token as Bearer); a 401 refreshes once and retries, and a rejected refresh token opens a new session with the stored credentials. The answer carries a new refresh token, so a renewal outlives the request that started it, and the setup that follows a reload, or a stop of Home Assistant, waits for it |
 | Live guide | `GET /epg?startTime&endTime` (RFC3339 UTC) `&limit&ignoreEmpty=true` |
 | Search | `GET /papi/v1/search/content?category=top_results&fuzzy=true&query=` |
 | Detail / replays / episodes | `GET /papi/v1/program-details/{channel\|program\|series}/{id}` (`?tabID=id-tab-watch-now` for a series' episodes) |
