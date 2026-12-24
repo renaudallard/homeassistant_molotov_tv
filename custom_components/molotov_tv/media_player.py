@@ -98,6 +98,7 @@ from .chromecast import (
 )
 from .const import (
     CAST_HEALTH_CHECK_INTERVAL,
+    CAST_LOST_AFTER,
     CONF_CAST_HOSTS,
     CONF_CAST_TARGET,
     CONF_CAST_TARGETS,
@@ -176,6 +177,8 @@ class CastSessionState:
     volume: float | None = None
     muted: bool = False
     connected: bool = False
+    # When a check last found our app on the device.
+    last_seen: datetime = field(default_factory=dt_util.utcnow)
     error: str | None = None
     health_unsub: Any = None
     stream_id: str | None = None
@@ -183,11 +186,31 @@ class CastSessionState:
     # When the episode's credits start (s): a stop past it counts as watched.
     credits_sec: int | None = None
     player_state: MediaPlayerState = MediaPlayerState.IDLE
+    # Shown as playing, but the device waits for the stream.
+    buffering: bool = False
     tracks: dict = field(default_factory=dict)
     current_track_id: int | None = None
     # Where the custom receiver offers to skip the ad break playback is in
     # (media time, s); None when it offers none.
     skip_to: float | None = None
+
+    def position_reached(self) -> float | None:
+        """The position now, or when the device was last seen if it is lost.
+
+        The device gives its position on player events only, so the time played
+        since is added.
+        """
+        if (
+            self.position is None
+            or self.position_updated_at is None
+            or self.player_state != MediaPlayerState.PLAYING
+            or self.buffering
+        ):
+            return self.position
+        until = dt_util.utcnow() if self.connected else self.last_seen
+        played = (until - self.position_updated_at).total_seconds()
+        reached = self.position + max(0.0, played)
+        return min(reached, self.duration) if self.duration else reached
 
 
 async def async_setup_entry(
@@ -278,6 +301,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # Set once the entity is being removed so late cast-thread callbacks
         # scheduled onto the loop become no-ops.
         self._removed = False
+        # What the last cast played, when it played it to its end.
+        self._cast_finished: str | None = None
 
     @property
     def _focused_session(self) -> CastSessionState | None:
@@ -411,8 +436,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         self.async_write_ha_state()
 
-    async def _async_end_session_for_host(self, host: str, reason: str) -> None:
-        """End a specific cast session and clean up."""
+    async def _async_end_session_for_host(
+        self, host: str, reason: str, finished: bool = False
+    ) -> None:
+        """End a specific cast session and clean up.
+
+        [finished] when it played to its end, which the panel follows with the
+        next episode.
+        """
         session = self._cast_sessions.get(host)
         if not session:
             return
@@ -421,15 +452,18 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         await self._async_stop_health_monitor_for(session)
 
         # Save resume position if applicable
-        if (
+        position = session.position_reached()
+        if finished and session.content_id:
+            await self._resume_store.async_clear_position(session.content_id)
+        elif (
             session.content_id
             and not session.is_live
-            and session.position is not None
+            and position is not None
             and session.duration is not None
         ):
             await self._resume_store.async_save_position(
                 session.content_id,
-                session.position,
+                position,
                 session.duration,
                 session.title,
                 session.credits_sec,
@@ -442,6 +476,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         # Remove session
         self._cast_sessions.pop(host, None)
+        self._cast_finished = session.content_id if finished else None
 
         # If this was the focused cast, pick another or go idle
         if self._active_cast_target == host:
@@ -486,56 +521,49 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if not session:
             return
 
-        # First check if our app is still running (detects app takeover)
-        our_app_running = await async_is_our_app_running(self.hass, host)
-
-        if not our_app_running and session.connected:
-            # Check if it's a connection issue or app takeover
+        # The connection first: its loss after that is seen by the next check,
+        # not taken for another app.
+        connected = await async_check_cast_health(self.hass, host)
+        if not connected and dt_util.utcnow() - session.last_seen >= CAST_LOST_AFTER:
+            # pychromecast waits longer and longer between its tries: the device
+            # may answer again already.
+            await async_attempt_reconnect(self.hass, host)
             connected = await async_check_cast_health(self.hass, host)
+        our_app_running = connected and await async_is_our_app_running(self.hass, host)
+        if self._cast_sessions.get(host) is not session:
+            # Stopped, or replaced by a new cast, meanwhile
+            return
 
-            if connected:
-                # Connection OK but different app - another app took over
-                _LOGGER.info(
-                    "Another app took over Chromecast %s, ending session",
-                    host,
-                )
-                await self._async_end_session_for_host(
-                    host, "Session ended: another app took over"
-                )
-                return
-
-            # Connection lost - try to reconnect
-            _LOGGER.warning("Cast connection lost to %s, attempting reconnect", host)
-            session.connected = False
-            session.error = "Connection lost - reconnecting..."
-            self.async_write_ha_state()
-
-            # Attempt reconnect
-            if await async_attempt_reconnect(self.hass, host):
-                _LOGGER.info("Reconnected to %s", host)
+        now = dt_util.utcnow()
+        if our_app_running:
+            session.last_seen = now
+            if not session.connected:
+                _LOGGER.info("Cast connection restored to %s", host)
                 session.connected = True
                 session.error = None
-                # Keep the last known player state; the status listener will
-                # report the real one. Forcing PLAYING here wrongly showed a
-                # paused stream as playing until the next status callback.
-                if host == self._active_cast_target:
-                    self._sync_state_from_session(session)
                 self.async_write_ha_state()
-            else:
-                _LOGGER.warning(
-                    "Failed to reconnect to %s - device may be powered off",
-                    host,
-                )
-                await self._async_end_session_for_host(
-                    host, "Session ended: Chromecast unreachable"
-                )
+            return
 
-        elif our_app_running and not session.connected:
-            # Connection restored (possibly from external reconnect)
-            _LOGGER.info("Cast connection restored to %s", host)
-            session.connected = True
-            session.error = None
-            self.async_write_ha_state()
+        if not connected and now - session.last_seen < CAST_LOST_AFTER:
+            # pychromecast reconnects by itself when the device answers again
+            if session.connected:
+                _LOGGER.warning("Cast connection lost to %s", host)
+                session.connected = False
+                session.error = "Connection lost - reconnecting..."
+                self.async_write_ha_state()
+            return
+
+        session.connected = False
+        if connected:
+            _LOGGER.info("Our app no longer runs on %s, ending session", host)
+            reason = "Session ended: our app no longer runs"
+        else:
+            _LOGGER.warning(
+                "Chromecast %s out of reach, ending session - it may be powered off",
+                host,
+            )
+            reason = "Session ended: Chromecast unreachable"
+        await self._async_end_session_for_host(host, reason)
 
     @staticmethod
     def _extract_stream_attrs(asset_data: dict[str, Any]) -> dict[str, Any]:
@@ -629,6 +657,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                         attrs["cast_error"] = session.error
                     if session.is_live:
                         attrs["is_live"] = True
+        elif self._cast_finished:
+            attrs["cast_finished"] = self._cast_finished
 
         return attrs
 
@@ -1923,6 +1953,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if not session:
             return
 
+        # A lost or closed channel gives an empty status, at position 0.
+        player_state = getattr(status, "player_state", None)
+        if player_state == "UNKNOWN":
+            return
+
         # Update media position and duration
         current_time = getattr(status, "current_time", None)
         duration = getattr(status, "duration", None)
@@ -1935,7 +1970,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             session.duration = float(duration)
 
         # Update player state from cast status
-        player_state = getattr(status, "player_state", None)
+        session.buffering = player_state == "BUFFERING"
         if player_state == "PLAYING":
             session.player_state = MediaPlayerState.PLAYING
         elif player_state == "PAUSED":
@@ -1955,7 +1990,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not was_idle and idle_reason in ("FINISHED", "CANCELLED"):
                 self.hass.async_create_task(
                     self._async_end_session_for_host(
-                        host, f"Playback ended ({idle_reason})"
+                        host,
+                        f"Playback ended ({idle_reason})",
+                        finished=idle_reason == "FINISHED",
                     )
                 )
                 return
@@ -2125,6 +2162,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 )
 
             self._cast_sessions[resolved_target] = session
+            self._cast_finished = None
             self._active_cast_target = resolved_target
 
             # Update entity-level state
@@ -2238,7 +2276,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Send play command to focused cast."""
         session = self._focused_session
         if session:
-            await async_cast_play(self.hass, session.host)
+            if not await async_cast_play(self.hass, session.host):
+                return
             session.player_state = MediaPlayerState.PLAYING
             self._attr_state = MediaPlayerState.PLAYING
             self.async_write_ha_state()
@@ -2250,7 +2289,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Send pause command to focused cast."""
         session = self._focused_session
         if session:
-            await async_cast_pause(self.hass, session.host)
+            if not await async_cast_pause(self.hass, session.host):
+                return
             session.player_state = MediaPlayerState.PAUSED
             self._attr_state = MediaPlayerState.PAUSED
             self.async_write_ha_state()
@@ -2309,7 +2349,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Send seek command to focused cast."""
         session = self._focused_session
         if session:
-            await async_cast_seek(self.hass, session.host, position)
+            if not await async_cast_seek(self.hass, session.host, position):
+                return
             session.position = position
             session.position_updated_at = dt_util.utcnow()
             self.async_write_ha_state()

@@ -1794,8 +1794,7 @@ class MolotovPanel extends LitElement {
       });
     } catch (err) {
       console.error("[Molotov Panel] Play recording episode failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
-      this._castLoading = false;
+      this._onEpisodeFailed(err);
     }
   }
 
@@ -2273,7 +2272,7 @@ class MolotovPanel extends LitElement {
       });
     } catch (err) {
       console.error("[Molotov Panel] Play episode failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
+      this._onEpisodeFailed(err);
     }
   }
 
@@ -2352,8 +2351,9 @@ class MolotovPanel extends LitElement {
       this._castSkipTo = typeof skipTo === "number" ? skipTo : null;
 
       if (!this._castPlaying || this._castTarget !== castTarget) {
+        // An episode that follows another leaves a minimised player so.
+        this._castMinimized = this._isMobile || (!this._castPlaying && this._castMinimized);
         this._castPlaying = true;
-        this._castMinimized = this._isMobile;
         this._castLoading = false;
         this._castTarget = castTarget;
         this._castTitle = state.attributes.media_title || "En cours de lecture";
@@ -2372,22 +2372,34 @@ class MolotovPanel extends LitElement {
       this._castTitle = state.attributes.media_title || this._castTitle;
       this._isLive = state.attributes.is_live || false;
     } else if (this._castPlaying) {
-      // No active casts but we were casting — check for next episode. If one
-      // started, keep the playback state (incl. the loading banner) it set up
-      // instead of tearing it down.
-      const startedNext = this._onPlaybackEnded();
-      if (!startedNext) {
-        this._castPlaying = false;
-        this._castTarget = null;
-        this._castTitle = null;
-        this._castMinimized = false;
-        this._castLoading = false;
-        this._activeCasts = {};
-        this._focusedCastHost = null;
-        this._castSkipTo = null;
-        this._stopCastProgressUpdate();
-      }
+      // No active casts but we were casting: the next episode follows one played
+      // to its end, not a cast that was stopped or lost. If it started, keep
+      // the playback state (incl. the loading banner) it set up instead of
+      // tearing it down.
+      this._castPlaying = false;
+      const episode = this._episodePlaylist[this._episodeIndex];
+      const finished = episode && state.attributes.cast_finished === episode.mediaContentId;
+      if (!finished || !this._onPlaybackEnded()) this._resetCast();
     }
+  }
+
+  _resetCast() {
+    this._castPlaying = false;
+    this._castTarget = null;
+    this._castTitle = null;
+    this._castMinimized = false;
+    this._castLoading = false;
+    this._activeCasts = {};
+    this._focusedCastHost = null;
+    this._castSkipTo = null;
+    this._stopCastProgressUpdate();
+  }
+
+  _onEpisodeFailed(err) {
+    this._playerError = err.message || "Erreur de lecture";
+    this._castLoading = false;
+    // The next episode was to follow a cast that is over.
+    if (!this._castPlaying) this._resetCast();
   }
 
   async _playChannel(channel) {
@@ -4024,15 +4036,7 @@ class MolotovPanel extends LitElement {
       console.error("[Molotov Panel] Stop cast failed:", err);
     }
 
-    this._castPlaying = false;
-    this._castTarget = null;
-    this._castTitle = null;
-    this._activeCasts = {};
-    this._focusedCastHost = null;
-    this._castSkipTo = null;
-    this._stopCastProgressUpdate();
-    this._castMinimized = false;
-    this._castLoading = false;
+    this._resetCast();
     this._episodePlaylist = [];
     this._episodeIndex = -1;
   }

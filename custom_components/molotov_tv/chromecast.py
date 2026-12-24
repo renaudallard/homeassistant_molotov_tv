@@ -287,12 +287,11 @@ def get_current_app_id(host: str) -> str | None:
 
 
 def is_our_app_running(host: str) -> bool:
-    """Check if our expected app is still running on the Chromecast.
+    """Check if our expected app is the last one seen on the Chromecast.
 
-    Returns True if:
-    - We have an active connection with an expected app_id
-    - The current running app matches our expected app
-    Returns False if another app has taken over or connection lost.
+    Returns False if another app has taken over or none runs. pychromecast
+    keeps the last app it saw after it has lost the connection, so this says
+    nothing of the connection: see is_cast_connected.
     """
     conn = get_cast_connection(host)
     if not conn:
@@ -300,14 +299,10 @@ def is_our_app_running(host: str) -> bool:
 
     expected_app = conn.app_id
     if not expected_app:
-        # No expected app set, assume OK if connected
-        return is_cast_connected(host)
+        # No expected app set, assume OK
+        return True
 
     current_app = get_current_app_id(host)
-    if current_app is None:
-        # Can't determine, check connection instead
-        return is_cast_connected(host)
-
     if current_app != expected_app:
         _LOGGER.debug(
             "App takeover detected on %s: expected %s, got %s",
@@ -346,23 +341,33 @@ async def async_check_cast_health(hass: HomeAssistant, host: str) -> bool:
     return await hass.async_add_executor_job(is_cast_connected, host)
 
 
-def _attempt_reconnect(host: str) -> bool:
-    """Attempt to reconnect a cast connection. Returns True if successful."""
+async def async_attempt_reconnect(hass: HomeAssistant, host: str) -> None:
+    """Try once to reconnect to a Chromecast."""
+    await hass.async_add_executor_job(_attempt_reconnect, host, 1)
+
+
+def _attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> bool:
+    """Attempt to reconnect a cast connection. Returns True if successful.
+
+    The app is not launched again when it no longer runs: what it played is
+    gone, and another app may be in its place.
+    """
     conn = get_cast_connection(host)
     if not conn:
         return False
 
     _LOGGER.info("Attempting to reconnect to %s", host)
 
-    for attempt in range(CAST_RECONNECT_ATTEMPTS):
+    for attempt in range(attempts):
         try:
             cast = _connect_to_chromecast(host)
             if cast is None:
                 raise MolotovCastError(f"Could not connect to {host}")
 
-            # Re-launch app if we had one
-            if conn.app_id:
-                _launch_cast_app(cast, conn.app_id)
+            if conn.app_id and cast.app_id != conn.app_id:
+                _LOGGER.info("Our app no longer runs on %s", host)
+                _disconnect_casts([cast])
+                return False
 
             # Re-register listeners. Snapshot under the lock because another
             # thread may append via _cast_register_listener concurrently.
@@ -412,22 +417,14 @@ def _attempt_reconnect(host: str) -> bool:
             _LOGGER.warning(
                 "Reconnect attempt %d/%d to %s failed: %s",
                 attempt + 1,
-                CAST_RECONNECT_ATTEMPTS,
+                attempts,
                 host,
                 err,
             )
-            if attempt < CAST_RECONNECT_ATTEMPTS - 1:
+            if attempt < attempts - 1:
                 time.sleep(CAST_RECONNECT_DELAY)
 
-    _LOGGER.error(
-        "Failed to reconnect to %s after %d attempts", host, CAST_RECONNECT_ATTEMPTS
-    )
     return False
-
-
-async def async_attempt_reconnect(hass: HomeAssistant, host: str) -> bool:
-    """Attempt to reconnect asynchronously."""
-    return await hass.async_add_executor_job(_attempt_reconnect, host)
 
 
 # The port Chromecasts take connections on.
@@ -472,15 +469,15 @@ def _connect_to_chromecast(host: str) -> Any | None:
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Chromecast %s not reachable: %s", host, err)
         return None
-    cast.wait(timeout=CAST_CONNECT_TIMEOUT)
-    if not cast.socket_client or not cast.socket_client.is_connected:
-        _LOGGER.warning("Chromecast %s connection timed out", host)
-        try:
-            cast.disconnect()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("Failed to disconnect: %s", err)
-        return None
-    return cast
+    try:
+        cast.wait(timeout=CAST_CONNECT_TIMEOUT)
+        if cast.socket_client.is_connected:
+            return cast
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("Chromecast %s not ready: %s", host, err)
+    _LOGGER.warning("Chromecast %s connection timed out", host)
+    _disconnect_casts([cast])
+    return None
 
 
 async def async_cast_media(
@@ -745,9 +742,12 @@ def get_cast_position(host: str) -> tuple[float, float] | None:
 
     try:
         status = conn.cast.media_controller.status
-        if status and status.current_time is not None:
+        # With the time played since: the device gives its position on player
+        # events only.
+        position = status.adjusted_current_time if status else None
+        if position is not None:
             duration = status.duration if status.duration else 0.0
-            return (float(status.current_time), float(duration))
+            return (float(position), float(duration))
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("Failed to get cast position: %s", err)
 
@@ -791,14 +791,14 @@ async def async_get_cast_volume(
     return await hass.async_add_executor_job(get_cast_volume, host)
 
 
-async def async_cast_pause(hass: HomeAssistant, host: str) -> None:
-    """Pause playback on a Chromecast."""
-    await hass.async_add_executor_job(_cast_control, host, "pause")
+async def async_cast_pause(hass: HomeAssistant, host: str) -> bool:
+    """Pause playback on a Chromecast. Returns True if it did."""
+    return await hass.async_add_executor_job(_cast_control, host, "pause")
 
 
-async def async_cast_play(hass: HomeAssistant, host: str) -> None:
-    """Resume playback on a Chromecast."""
-    await hass.async_add_executor_job(_cast_control, host, "play")
+async def async_cast_play(hass: HomeAssistant, host: str) -> bool:
+    """Resume playback on a Chromecast. Returns True if it did."""
+    return await hass.async_add_executor_job(_cast_control, host, "play")
 
 
 async def async_cast_stop(hass: HomeAssistant, host: str) -> None:
@@ -806,9 +806,9 @@ async def async_cast_stop(hass: HomeAssistant, host: str) -> None:
     await hass.async_add_executor_job(_cast_control, host, "stop")
 
 
-async def async_cast_seek(hass: HomeAssistant, host: str, position: float) -> None:
-    """Seek to position on a Chromecast."""
-    await hass.async_add_executor_job(_cast_control, host, "seek", position)
+async def async_cast_seek(hass: HomeAssistant, host: str, position: float) -> bool:
+    """Seek to position on a Chromecast. Returns True if it did."""
+    return await hass.async_add_executor_job(_cast_control, host, "seek", position)
 
 
 async def async_cast_volume(hass: HomeAssistant, host: str, level: float) -> None:
@@ -932,8 +932,8 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
             if not conn:
                 return False
         else:
+            # The connection is kept: pychromecast goes on trying by itself.
             _LOGGER.error("Failed to reconnect to %s, cannot %s", host, action)
-            remove_active_cast(host)
             return False
 
     cast = conn.cast

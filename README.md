@@ -110,7 +110,7 @@ L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre l
 *   **Mode plein écran :** Utilisez le bouton plein écran pour une expérience immersive (la barre latérale se masque automatiquement).
 *   **Navigation libre :** Vous pouvez naviguer dans Home Assistant pendant la lecture ; le panneau conserve la vidéo.
 *   **Lecture locale + Chromecast :** La lecture locale et le casting sur Chromecast fonctionnent simultanément et indépendamment. Arrêter la lecture locale ne coupe pas le Chromecast et inversement.
-*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent.
+*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent, mais pas quand un cast est arrêté ou perdu avant la fin.
 
 ### Multi-utilisateurs
 La lecture locale est isolée par session de navigateur grâce à un identifiant de session unique :
@@ -143,9 +143,9 @@ L'intégration permet de diffuser simultanément sur plusieurs Chromecasts :
 ### Fiabilité de connexion Chromecast
 L'intégration surveille automatiquement la connexion avec vos Chromecasts pendant la lecture :
 *   **Vérification périodique :** La connexion est vérifiée toutes les 30 secondes pour chaque cast actif.
-*   **Reconnexion automatique :** En cas de perte de connexion, l'intégration tente de se reconnecter automatiquement (jusqu'à 3 tentatives).
+*   **Reconnexion automatique :** En cas de perte de connexion, l'intégration essaie de se reconnecter automatiquement pendant deux minutes, avec un dernier essai à la fin. L'application Molotov n'est pas relancée si elle ne tourne plus sur le Chromecast.
 *   **Détection de prise de contrôle :** Si une autre application (YouTube, Netflix, etc.) prend le contrôle d'un Chromecast, la session Molotov correspondante se termine proprement sans tentative de reconnexion inutile.
-*   **Arrêt intelligent :** Si un Chromecast est éteint ou inaccessible, l'intégration arrête automatiquement les tentatives de connexion après les échecs de reconnexion. Il ne retarde pas non plus un rechargement de l'intégration.
+*   **Arrêt intelligent :** Si un Chromecast est éteint ou inaccessible, la session se termine après deux minutes sans réponse : la position de lecture est enregistrée et le flux libéré. Il ne retarde pas non plus un rechargement de l'intégration.
 *   **Attributs d'état :** Les attributs suivants sont exposés pendant le casting :
     *   `cast_target` : L'adresse IP du Chromecast ayant le focus.
     *   `cast_connected` : `true` si la connexion du cast focalisé est active, `false` sinon.
@@ -164,7 +164,7 @@ L'intégration mémorise automatiquement votre position pour le contenu VOD (rep
 *   **Reprise automatique :** Lors du relancement du même contenu, la lecture reprend là où vous vous étiez arrêté.
 *   **Critères de sauvegarde :**
     *   Position sauvegardée uniquement si > 60 secondes de visionnage.
-    *   Position non sauvegardée si > 95% du contenu a été visionné.
+    *   Position non sauvegardée si > 95% du contenu a été visionné, et effacée quand il est lu jusqu'à sa fin.
     *   Position non sauvegardée si l'épisode est arrêté pendant son générique de fin, une fois l'épisode suivant annoncé : il compte comme vu.
 *   **Expiration :** Les positions sont automatiquement supprimées après 30 jours.
 *   **TV en direct :** La reprise ne s'applique pas au contenu en direct.

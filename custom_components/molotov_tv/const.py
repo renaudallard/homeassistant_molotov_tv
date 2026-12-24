@@ -50,6 +50,8 @@ DEFAULT_SCAN_INTERVAL = timedelta(minutes=15)
 
 # Cast connection reliability
 CAST_HEALTH_CHECK_INTERVAL = timedelta(seconds=30)
+# How long a Chromecast may be out of reach before its session is ended
+CAST_LOST_AFTER = timedelta(minutes=2)
 CAST_RECONNECT_ATTEMPTS = 3
 CAST_RECONNECT_DELAY = 5  # seconds
 
