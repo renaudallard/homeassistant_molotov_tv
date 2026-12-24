@@ -55,7 +55,6 @@ CAST_MEDIA_TIMEOUT = 15
 
 # Connection management
 MAX_ACTIVE_CASTS = 5  # Maximum number of cached cast connections
-CAST_CONNECTION_TTL = 3600  # Seconds before a connection is considered stale (1 hour)
 
 
 @dataclass
@@ -159,26 +158,6 @@ def _disconnect_casts(casts: list[Any]) -> None:
             _LOGGER.debug("Failed to disconnect: %s", err)
 
 
-def _cleanup_stale_casts() -> list[Any]:
-    """Pop stale cast connections. Must be called with _cast_lock held.
-
-    Returns the cast objects to disconnect; the caller disconnects them after
-    releasing _cast_lock.
-    """
-    now = time.time()
-    stale = [
-        host
-        for host, conn in _active_casts.items()
-        if now - conn.timestamp > CAST_CONNECTION_TTL
-    ]
-    casts = []
-    for host in stale:
-        conn = _active_casts.pop(host)
-        casts.append(conn.cast)
-        _LOGGER.debug("Cleaned up stale cast connection for %s", host)
-    return casts
-
-
 def get_active_cast(host: str) -> Any | None:
     """Get an active cast connection for a host."""
     with _cast_lock:
@@ -207,8 +186,6 @@ def set_active_cast(
     """Store an active cast connection with metadata."""
     to_disconnect: list[Any] = []
     with _cast_lock:
-        # Cleanup stale connections first
-        to_disconnect.extend(_cleanup_stale_casts())
         # If at capacity, remove oldest connection
         while len(_active_casts) >= MAX_ACTIVE_CASTS and host not in _active_casts:
             oldest_host = min(_active_casts, key=lambda h: _active_casts[h].timestamp)
@@ -219,6 +196,8 @@ def set_active_cast(
         # Preserve existing listeners if updating
         existing = _active_casts.get(host)
         listeners = existing.listeners if existing else []
+        if existing is not None and existing.cast is not cast:
+            to_disconnect.append(existing.cast)
 
         _active_casts[host] = CastConnection(
             cast=cast,
@@ -236,12 +215,13 @@ def set_active_cast(
     _disconnect_casts(to_disconnect)
 
 
-def remove_active_cast(host: str) -> None:
-    """Remove an active cast connection."""
+def remove_active_cast(host: str, conn: CastConnection) -> None:
+    """Close [conn], unless a newer cast to [host] has replaced it already."""
     with _cast_lock:
-        conn = _active_casts.pop(host, None)
-    if conn:
-        _disconnect_casts([conn.cast])
+        if _active_casts.get(host) is not conn:
+            return
+        del _active_casts[host]
+    _disconnect_casts([conn.cast])
 
 
 def register_connection_callback(callback: ConnectionStatusCallback) -> None:
@@ -948,8 +928,7 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         elif action == "stop":
             mc.stop()
             _notify_connection_status(host, False)
-            # remove_active_cast disconnects and removes the connection
-            remove_active_cast(host)
+            remove_active_cast(host, conn)
         elif action == "seek" and args:
             mc.seek(args[0])
         elif action == "volume" and args:
