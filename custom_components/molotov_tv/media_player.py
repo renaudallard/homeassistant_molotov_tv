@@ -102,6 +102,7 @@ from .chromecast import (
 from .const import (
     CAST_HEALTH_CHECK_INTERVAL,
     CAST_LOST_AFTER,
+    CINEMA_CHANNELS,
     CONF_CAST_HOSTS,
     CONF_CAST_TARGET,
     CONF_CAST_TARGETS,
@@ -2557,10 +2558,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         recorded, that such a black is joined where the edge between two segments
         cuts it (edge_joined).
         And whether the programme is a recording, which the receiver searches only
-        when told so: a replay has no adverts; on Paris Première, M6 and T18, that
-        its breaks are placed by its pictures (placed_breaks), and the sheets of
-        pictures the service keeps of it, for an older one with none in its
-        stream. The panel gets the same for what it plays itself.
+        when told so: a replay has no adverts, nor does a film on OCS or a CINE+
+        channel; on Paris Première, M6 and T18, that its breaks are placed by its
+        pictures (placed_breaks), and the sheets of pictures the service keeps of
+        it, for an older one with none in its stream. The panel gets the same for
+        what it plays itself.
         """
         kind, video_id, _start_over = self._api.parse_asset_ref(asset_ref)
         if kind == "dvr":
@@ -2568,6 +2570,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             channel = asset_data.get("channel")
             channel_id = channel.get("id") if isinstance(channel, dict) else None
             if isinstance(channel_id, (str, int)) and not isinstance(channel_id, bool):
+                if str(channel_id) in CINEMA_CHANNELS:
+                    return {}
                 if str(channel_id) in PLACED_CHANNELS:
                     recording["placed_breaks"] = True
                 if str(channel_id) in EDGE_JOINED_CHANNELS:

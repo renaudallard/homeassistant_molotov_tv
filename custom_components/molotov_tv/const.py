@@ -115,11 +115,18 @@ MEDIA_SEARCH_RESULT_PREFIX = "search_result"
 MEDIA_SEARCH_INPUT_PREFIX = "search_input"
 MEDIA_TONIGHT_EPG = "tonight_epg"
 
+# OCS, CINE+ Frisson, Emotion, Family, Festival and Classic: cinema channels, with no adverts in a
+# film and no logo over it. The edge of its black bars was learnt as one, and a dark scene or the
+# end credits passed for a break. Their recordings are not searched either. The same as etincelle's.
+CINEMA_CHANNELS = frozenset(
+    {"602326", "602327", "602328", "602329", "602330", "602331"}
+)
+
 # The channels whose ad breaks the custom receiver is not to guess from their pictures: TF1, TMC,
 # TFX, TF1 Séries Films, LCI, France 2, 3 and 5 mark their breaks in the stream, exactly; France 4,
 # franceinfo and Arte show no advert breaks, and a guess there offered trailers, the weather or a
-# short programme. Kept the same as etincelle's (core/model Playback.kt).
-NO_GUESS_CHANNELS = frozenset(
+# short programme; and the cinema channels. Kept the same as etincelle's (core/model Playback.kt).
+NO_GUESS_CHANNELS = CINEMA_CHANNELS | frozenset(
     {
         "600046",
         "600036",
