@@ -846,23 +846,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return
 
         if media_id.startswith(f"{MEDIA_CAST_PREFIX}:"):
-            # Format: cast:ENCODED_TARGET[:RECEIVER_TYPE]:BASE_MEDIA_ID
-            # The base media id itself contains colons, so only treat the
-            # segment after the target as a receiver type when it is literally
-            # "native" or "custom"; otherwise it is part of the base id.
+            # Format: cast:ENCODED_TARGET:BASE_MEDIA_ID
             parts = media_id.split(":", 2)
             if len(parts) == 3:
-                _, encoded_target, remainder = parts
-                target = self._decode_cast_target(encoded_target)
-                maybe_type, sep, after = remainder.partition(":")
-                if maybe_type in ("native", "custom") and sep:
-                    receiver_type = maybe_type
-                    base_media_id = after
-                else:
-                    receiver_type = "custom" if CUSTOM_RECEIVER_APP_ID else "native"
-                    base_media_id = remainder
+                _, encoded_target, base_media_id = parts
+                # An automation may have kept an id from when it named a receiver
+                for receiver in ("native:", "custom:"):
+                    base_media_id = base_media_id.removeprefix(receiver)
                 await self._async_cast_or_switch(
-                    base_media_id, target, receiver_type=receiver_type
+                    base_media_id, self._decode_cast_target(encoded_target)
                 )
                 return
 
@@ -873,10 +865,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         else:
             targets = await self._async_get_cast_targets()
         if len(targets) == 1:
-            receiver_type = "custom" if CUSTOM_RECEIVER_APP_ID else "native"
-            await self._async_cast_or_switch(
-                media_id, targets[0], receiver_type=receiver_type
-            )
+            await self._async_cast_or_switch(media_id, targets[0])
             return
 
         await self._async_play_local(media_id)
@@ -900,12 +889,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         await asyncio.shield(self.hass.async_create_task(turn()))
 
-    async def _async_cast_or_switch(
-        self,
-        media_id: str,
-        target: str,
-        receiver_type: str = "native",
-    ) -> None:
+    async def _async_cast_or_switch(self, media_id: str, target: str) -> None:
         """Cast media, using quick switch if already connected to same target."""
         asked_at = time.monotonic()
         host = self._resolve_cast_target(target) or target
@@ -924,52 +908,23 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not (
                 session
                 and session.connected
-                and await self._async_try_quick_switch(media_id, receiver_type, host)
+                and await self._async_try_quick_switch(media_id, host)
             ):
-                await self._async_cast_media(
-                    media_id, target, receiver_type=receiver_type
-                )
+                await self._async_cast_media(media_id, target)
             session = self._cast_sessions.get(host)
             if session:
                 session.cast_at = time.monotonic()
 
         await self._async_in_turn(host, cast)
 
-    async def _async_try_quick_switch(
-        self, media_id: str, receiver_type: str, target_host: str
-    ) -> bool:
+    async def _async_try_quick_switch(self, media_id: str, target_host: str) -> bool:
         """Try to quick switch media on a cast. Returns True if successful."""
         session = self._cast_sessions.get(target_host)
         if not session or not session.connected:
             return False
 
         try:
-            asset_url, title, is_live = self._build_cast_request(media_id)
-            custom_data = self._build_cast_custom_data(media_id)
-
-            use_custom = (receiver_type == "custom") and (
-                CUSTOM_RECEIVER_APP_ID is not None
-            )
-
-            if use_custom:
-                # For the custom receiver, resolve the stream + DRM locally.
-                asset_data, credits_sec = await self._async_resolve_stream(asset_url)
-                attrs = self._extract_stream_attrs(asset_data)
-                stream_url = attrs["stream_url"]
-                if not stream_url:
-                    return False
-                asset_ref = asset_url
-                asset_url = stream_url
-                content_type = attrs["content_type"]
-                custom_data["stream_url"] = stream_url
-                custom_data["content_type"] = content_type
-                if attrs["license_url"] and attrs["drm_token"]:
-                    custom_data["license_url"] = attrs["license_url"]
-                    custom_data["drm_token"] = attrs["drm_token"]
-                custom_data.update(self._playhead_custom_data(asset_data, credits_sec))
-                custom_data.update(self._break_custom_data(asset_ref, asset_data))
-            else:
-                content_type = self._api.stream_content_type()
+            title, is_live, custom_data = await self._async_cast_content(media_id)
 
             _LOGGER.debug(
                 "Attempting quick switch to %s on %s",
@@ -986,8 +941,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             success = await async_cast_switch_media(
                 self.hass,
                 target_host,
-                asset_url,
-                content_type,
+                custom_data["stream_url"],
+                custom_data["content_type"],
                 custom_data,
                 title,
                 is_live,
@@ -1815,79 +1770,20 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 )
             )
 
-        native_options = []
-        custom_options = []
-
         for target in targets:
-            name = self._cast_target_name(target)
-            encoded_target = self._encode_cast_target(target)
-
-            if CUSTOM_RECEIVER_APP_ID:
-                native_options.append(
-                    BrowseMedia(
-                        title=f"Caster sur {name} (Molotov)",
-                        media_class=MediaClass.VIDEO,
-                        media_content_id=(
-                            f"{MEDIA_CAST_PREFIX}:{encoded_target}"
-                            f":native:{base_media_id}"
-                        ),
-                        media_content_type=MEDIA_CAST_PREFIX,
-                        can_play=True,
-                        can_expand=False,
-                    )
-                )
-                custom_options.append(
-                    BrowseMedia(
-                        title=f"Caster sur {name} (Arnor)",
-                        media_class=MediaClass.VIDEO,
-                        media_content_id=(
-                            f"{MEDIA_CAST_PREFIX}:{encoded_target}"
-                            f":custom:{base_media_id}"
-                        ),
-                        media_content_type=MEDIA_CAST_PREFIX,
-                        can_play=True,
-                        can_expand=False,
-                    )
-                )
-            else:
-                native_options.append(
-                    BrowseMedia(
-                        title=f"Caster sur {name}",
-                        media_class=MediaClass.VIDEO,
-                        media_content_id=(
-                            f"{MEDIA_CAST_PREFIX}:{encoded_target}:{base_media_id}"
-                        ),
-                        media_content_type=MEDIA_CAST_PREFIX,
-                        can_play=True,
-                        can_expand=False,
-                    )
-                )
-
-        if native_options:
             children.append(
                 BrowseMedia(
-                    title="Récepteur officiel",
-                    media_class=MediaClass.CHANNEL,
-                    media_content_id="separator:native",
-                    media_content_type="separator",
-                    can_play=False,
+                    title=f"Caster sur {self._cast_target_name(target)}",
+                    media_class=MediaClass.VIDEO,
+                    media_content_id=(
+                        f"{MEDIA_CAST_PREFIX}:{self._encode_cast_target(target)}"
+                        f":{base_media_id}"
+                    ),
+                    media_content_type=MEDIA_CAST_PREFIX,
+                    can_play=True,
                     can_expand=False,
                 )
             )
-            children.extend(native_options)
-
-        if custom_options:
-            children.append(
-                BrowseMedia(
-                    title="Récepteur Arnor",
-                    media_class=MediaClass.CHANNEL,
-                    media_content_id="separator:custom",
-                    media_content_type="separator",
-                    can_play=False,
-                    can_expand=False,
-                )
-            )
-            children.extend(custom_options)
 
         return BrowseMedia(
             title=title,
@@ -2116,11 +2012,36 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if self._removed:
             raise MolotovCastError("Molotov TV was reloaded during the cast")
 
+    async def _async_cast_content(
+        self, media_id: str
+    ) -> tuple[str | None, bool, dict[str, Any]]:
+        """Return the title of [media_id], whether it is live, and its custom data.
+
+        The stream and its DRM are resolved here, as the receiver has no session
+        of its own: the custom data tells it all it needs.
+        """
+        asset_ref, title, is_live = self._build_cast_request(media_id)
+        custom_data = self._build_cast_custom_data(media_id)
+
+        asset_data, credits_sec = await self._async_resolve_stream(asset_ref)
+        attrs = self._extract_stream_attrs(asset_data)
+        if not attrs["stream_url"]:
+            raise MolotovApiError("No stream URL found in asset response")
+
+        custom_data["stream_url"] = attrs["stream_url"]
+        custom_data["content_type"] = attrs["content_type"]
+        if attrs["license_url"] and attrs["drm_token"]:
+            custom_data["license_url"] = attrs["license_url"]
+            custom_data["drm_token"] = attrs["drm_token"]
+            # Do NOT set custom_data["asset_id"]: the receiver appends
+            # assetId= to the license URL only for the legacy Molotov
+            # endpoint, which would corrupt Fubo's final DRMtoday URL.
+        custom_data.update(self._playhead_custom_data(asset_data, credits_sec))
+        custom_data.update(self._break_custom_data(asset_ref, asset_data))
+        return title, is_live, custom_data
+
     async def _async_cast_media(
-        self,
-        media_id: str,
-        cast_target_override: str | None,
-        receiver_type: str = "native",
+        self, media_id: str, cast_target_override: str | None
     ) -> None:
         # Acquire a dedicated stream slot for this cast so it does not steal
         # the entity-level slot that may belong to an active local stream.
@@ -2145,57 +2066,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "No Chromecast target configured in Molotov TV options"
                 )
 
-            asset_url, title, is_live = self._build_cast_request(media_id)
-            custom_data = self._build_cast_custom_data(media_id)
-
-            use_custom = (receiver_type == "custom") and (
-                CUSTOM_RECEIVER_APP_ID is not None
-            )
-
-            if use_custom:
-                _LOGGER.debug("Using custom receiver: %s", CUSTOM_RECEIVER_APP_ID)
-                app_id = CUSTOM_RECEIVER_APP_ID
-
-                _LOGGER.debug("Resolving asset stream locally for custom receiver...")
-                asset_data, credits_sec = await self._async_resolve_stream(asset_url)
-
-                attrs = self._extract_stream_attrs(asset_data)
-                stream_url = attrs["stream_url"]
-                if not stream_url:
-                    raise MolotovApiError("No stream URL found in asset response")
-
-                asset_ref = asset_url
-                asset_url = stream_url
-                custom_data["stream_url"] = stream_url
-                custom_data["content_type"] = attrs["content_type"]
-                if attrs["license_url"] and attrs["drm_token"]:
-                    custom_data["license_url"] = attrs["license_url"]
-                    custom_data["drm_token"] = attrs["drm_token"]
-                    # Do NOT set custom_data["asset_id"]: the receiver appends
-                    # assetId= to the license URL only for the legacy Molotov
-                    # endpoint, which would corrupt Fubo's final DRMtoday URL.
-                    _LOGGER.debug(
-                        "Added DRM info to custom_data: %s", list(custom_data.keys())
-                    )
-                custom_data.update(self._playhead_custom_data(asset_data, credits_sec))
-                custom_data.update(self._break_custom_data(asset_ref, asset_data))
-
-            else:
-                cast_app_id = self._api.session_state.cast_app_id
-                if not cast_app_id:
-                    raise HomeAssistantError("Molotov cast app id is not available")
-                app_id = cast_app_id
-
-            content_type = (
-                custom_data.get("content_type") or self._api.stream_content_type()
-            )
+            title, is_live, custom_data = await self._async_cast_content(media_id)
 
             _LOGGER.debug(
-                "Casting to %s: app_id=%s, asset_url=%s, content_type=%s, title=%s, is_live=%s",
+                "Casting to %s: app_id=%s, stream_url=%s, content_type=%s, title=%s, is_live=%s",
                 resolved_target,
-                app_id,
-                asset_url[:100],
-                content_type,
+                CUSTOM_RECEIVER_APP_ID,
+                custom_data["stream_url"][:100],
+                custom_data["content_type"],
                 title,
                 is_live,
             )
@@ -2205,9 +2083,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             await async_cast_media(
                 self.hass,
                 cast_target=resolved_target,
-                app_id=app_id,
-                asset_url=asset_url,
-                content_type=content_type,
+                app_id=CUSTOM_RECEIVER_APP_ID,
+                asset_url=custom_data["stream_url"],
+                content_type=custom_data["content_type"],
                 custom_data=custom_data,
                 title=title,
                 is_live=is_live,

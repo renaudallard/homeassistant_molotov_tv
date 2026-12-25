@@ -24,10 +24,7 @@
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-"""Chromecast casting helpers for Molotov TV.
-
-Official Receiver URL: https://chromecast.cloud-01.molotov.tv/
-"""
+"""Chromecast casting helpers for Molotov TV."""
 
 from __future__ import annotations
 
@@ -475,7 +472,7 @@ async def async_cast_media(
     title: str | None,
     is_live: bool,
 ) -> None:
-    """Cast media to a Chromecast using the Molotov receiver."""
+    """Cast media to a Chromecast, on the receiver [app_id]."""
 
     await hass.async_add_executor_job(
         _cast_media_blocking,

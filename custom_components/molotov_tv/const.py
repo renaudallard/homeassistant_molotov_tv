@@ -92,7 +92,7 @@ FUBO_SUPPORTED_FEATURES = (
 # To use your own: host that receiver over HTTPS, register it as a Custom Receiver
 # in the Google Cast SDK Console (https://cast.google.com/publish/), then set the
 # App ID it issues below.
-CUSTOM_RECEIVER_APP_ID = "9527437F"  # Set to "1234ABCD" to enable custom receiver logic
+CUSTOM_RECEIVER_APP_ID = "9527437F"
 
 MEDIA_ROOT = "root"
 MEDIA_CHANNELS = "channels"

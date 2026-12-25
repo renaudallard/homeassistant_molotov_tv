@@ -1803,15 +1803,10 @@ class MolotovPanel extends LitElement {
       return `play_local:${this._sessionId}:${baseMediaId}`;
     }
     // For cast targets, extract the encoded target and build cast media ID
-    // Cast target format: cast:{encoded_target}:native:{base_media_id} or cast:{encoded_target}:{base_media_id}
+    // Cast target format: cast:{encoded_target}:{base_media_id}
     const parts = this._selectedTarget.split(":");
     if (parts.length >= 2) {
-      const encodedTarget = parts[1];
-      const receiverType = parts.length >= 3 && parts[2] !== "native" && parts[2] !== "custom" ? "" : parts[2];
-      if (receiverType) {
-        return `cast:${encodedTarget}:${receiverType}:${baseMediaId}`;
-      }
-      return `cast:${encodedTarget}:${baseMediaId}`;
+      return `cast:${parts[1]}:${baseMediaId}`;
     }
     // Fallback to local
     return `play_local:${baseMediaId}`;

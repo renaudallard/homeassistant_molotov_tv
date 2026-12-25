@@ -49,7 +49,6 @@ from aiohttp import ClientError, ClientResponseError, ClientSession, ClientTimeo
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONTENT_TYPE_DASH,
     DEFAULT_ENVIRONMENT,
     ENVIRONMENTS,
     FUBO_APPLICATION_ID,
@@ -206,9 +205,6 @@ class MolotovSession:
     # The account's profiles, as (id, name), the one in use among them.
     profiles: list[tuple[str, str]] = field(default_factory=list)
     profile_id: str | None = None
-    # None for Fubo (no official receiver app id); the media player then falls
-    # back to the custom receiver, which is what handles Fubo's Widevine DRM.
-    cast_app_id: str | None = None
     device_id: str | None = None
 
 
@@ -317,11 +313,6 @@ class MolotovApi:
             return None
         kind, video_id, _start_over = cls.parse_asset_ref(ref)
         return video_id if kind == "vod" and video_id else None
-
-    def stream_content_type(self) -> str:
-        """Return the default content type for cast playback."""
-
-        return CONTENT_TYPE_DASH
 
     # --- Authentication -------------------------------------------------
 
