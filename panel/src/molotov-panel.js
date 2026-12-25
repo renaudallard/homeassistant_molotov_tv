@@ -2840,8 +2840,12 @@ class MolotovPanel extends LitElement {
   }
 
   // The player counts from the start of a live stream's window, four hours back.
+  // Never to the very end of a film: it gets stuck there, and nothing follows.
   _localSeek(delta) {
-    if (this._player) this._player.seek(Math.max(0, this._player.time() + delta));
+    const player = this._player;
+    if (!player) return;
+    const last = (player.duration() || Infinity) - 1;
+    player.seek(Math.max(0, Math.min(last, player.time() + delta)));
   }
 
   // To a place on the bar.
