@@ -2079,7 +2079,7 @@ class MolotovPanel extends LitElement {
       const result = await this.hass.callWS({
         type: "media_player/browse_media",
         entity_id: entityId,
-        media_content_id: `search:${encodeURIComponent(query)}`,
+        media_content_id: `search:${query}`,
         media_content_type: "search",
       });
       if (token !== this._searchToken) return;
