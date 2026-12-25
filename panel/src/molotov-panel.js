@@ -1758,15 +1758,10 @@ class MolotovPanel extends LitElement {
         baseMediaId = baseMediaId.substring("recording:".length);
       }
       const mediaContentId = this._buildPlayMediaId(`replay:${baseMediaId}`);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play recording failed:", err);
       this._playerError = err.message || "Erreur de lecture";
-      this._castLoading = false;
     }
   }
 
@@ -1820,11 +1815,7 @@ class MolotovPanel extends LitElement {
 
     try {
       const mediaContentId = this._buildPlayMediaId(episode.mediaContentId);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play recording episode failed:", err);
       this._onEpisodeFailed(err);
@@ -1873,6 +1864,20 @@ class MolotovPanel extends LitElement {
       this._localMinimized = false;
     } else {
       this._castLoading = true;
+    }
+  }
+
+  async _play(entityId, mediaContentId) {
+    const local = this._isLocalPlayback();
+    try {
+      await this.hass.callService("media_player", "play_media", {
+        entity_id: entityId,
+        media_content_id: mediaContentId,
+        media_content_type: "video",
+      });
+    } finally {
+      // The call lasts until the TV has been given what to play, or refuses it.
+      if (!local) this._castLoading = false;
     }
   }
 
@@ -2050,15 +2055,10 @@ class MolotovPanel extends LitElement {
 
     try {
       const mediaContentId = this._buildPlayMediaId(replay.mediaContentId);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play replay failed:", err);
       this._playerError = err.message || "Erreur de lecture";
-      this._castLoading = false;
     }
   }
 
@@ -2220,11 +2220,7 @@ class MolotovPanel extends LitElement {
 
     try {
       const mediaContentId = this._buildPlayMediaId(episode.mediaContentId);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play episode failed:", err);
       this._onEpisodeFailed(err);
@@ -2347,7 +2343,6 @@ class MolotovPanel extends LitElement {
 
   _onEpisodeFailed(err) {
     this._playerError = err.message || "Erreur de lecture";
-    this._castLoading = false;
     // The next episode was to follow a cast that is over.
     if (!this._castPlaying) this._resetCast();
   }
@@ -2369,15 +2364,10 @@ class MolotovPanel extends LitElement {
 
     try {
       const mediaContentId = this._buildPlayMediaId(channel.mediaContentId);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play failed:", err);
       this._playerError = err.message || "Erreur de lecture";
-      this._castLoading = false;
     }
   }
 
@@ -3280,15 +3270,10 @@ class MolotovPanel extends LitElement {
 
     try {
       const mediaContentId = this._buildPlayMediaId(programMediaId);
-      await this.hass.callService("media_player", "play_media", {
-        entity_id: entityId,
-        media_content_id: mediaContentId,
-        media_content_type: "video",
-      });
+      await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play tonight program failed:", err);
       this._playerError = err.message || "Erreur de lecture";
-      this._castLoading = false;
     }
   }
 
