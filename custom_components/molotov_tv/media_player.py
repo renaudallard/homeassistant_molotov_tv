@@ -74,7 +74,13 @@ from .browse import (
     build_search_results_browse,
     episode_browse_child,
 )
-from .cast_status import read_clock, read_skip_to
+from .cast_status import (
+    AUDIO,
+    choose_track,
+    name_tracks,
+    read_clock,
+    read_skip_to,
+)
 from .chromecast import (
     CastConnection,
     MolotovCastError,
@@ -85,7 +91,7 @@ from .chromecast import (
     async_cast_play,
     async_cast_register_listener,
     async_cast_seek,
-    async_cast_select_track,
+    async_cast_select_tracks,
     async_cast_skip_back,
     async_cast_skip_forward,
     async_cast_stop,
@@ -199,8 +205,10 @@ class CastSessionState:
     player_state: MediaPlayerState = MediaPlayerState.IDLE
     # Shown as playing, but the device waits for the stream.
     buffering: bool = False
-    tracks: dict = field(default_factory=dict)
-    current_track_id: int | None = None
+    # The tracks to choose from by name (see name_tracks), and the ids of those
+    # being played.
+    tracks: dict[str, tuple[str, int | None]] = field(default_factory=dict)
+    active_tracks: list[int] = field(default_factory=list)
     # Where the custom receiver offers to skip the ad break playback is in
     # (media time, s); None when it offers none.
     skip_to: float | None = None
@@ -1747,18 +1755,17 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
     @property
     def sound_mode(self) -> str | None:
-        """Return the current sound mode (track)."""
+        """Return the audio track being played."""
         session = self._focused_session
-        if not session or session.current_track_id is None:
-            return None
-        for name, info in session.tracks.items():
-            if info["id"] == session.current_track_id:
-                return name
+        if session:
+            for name, (kind, track_id) in session.tracks.items():
+                if kind == AUDIO and track_id in session.active_tracks:
+                    return name
         return None
 
     @property
     def sound_mode_list(self) -> list[str] | None:
-        """Return available sound modes."""
+        """Return the audio and subtitle tracks to choose from."""
         session = self._focused_session
         return list(session.tracks.keys()) if session and session.tracks else None
 
@@ -1822,12 +1829,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 break
 
     async def async_select_sound_mode(self, sound_mode: str) -> None:
-        """Select sound mode."""
+        """Play another audio track, or show or hide subtitles."""
         session = self._focused_session
-        if session:
-            info = session.tracks.get(sound_mode)
-            if info is not None:
-                await async_cast_select_track(self.hass, session.host, info["id"])
+        if session and sound_mode in session.tracks:
+            wanted = choose_track(session.tracks, session.active_tracks, sound_mode)
+            await async_cast_select_tracks(self.hass, session.host, wanted)
 
     def _make_receiver_handler(self, host: str):
         """Create a per-host callback for whole statuses (pychromecast thread)."""
@@ -1919,38 +1925,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 )
                 return
 
-        # Handle track information
-        raw_tracks = getattr(status, "tracks", [])
-        active_ids = getattr(status, "active_track_ids", [])
-
-        if raw_tracks:
-            new_tracks = {}
-            for track in raw_tracks:
-                t_id = getattr(track, "trackId", track.get("trackId"))
-                t_type = getattr(track, "type", track.get("type"))
-                t_lang = getattr(track, "language", track.get("language"))
-                t_label = getattr(track, "name", track.get("name")) or t_lang
-
-                info = {"id": t_id, "lang": t_lang, "type": t_type}
-
-                if t_type == "AUDIO":
-                    name = f"Audio: {t_label}"
-                    if name in new_tracks:
-                        name = f"{name} ({t_id})"
-                    new_tracks[name] = info
-                elif t_type == "TEXT":
-                    name = f"Sub: {t_label}"
-                    if name in new_tracks:
-                        name = f"{name} ({t_id})"
-                    new_tracks[name] = info
-
-            session.tracks = new_tracks
-
-            if active_ids:
-                for t_name, info in new_tracks.items():
-                    if info["id"] in active_ids and "Audio" in t_name:
-                        session.current_track_id = info["id"]
-                        break
+        session.tracks = name_tracks(status.subtitle_tracks or [])
+        session.active_tracks = status.current_subtitle_tracks or []
 
         # Update entity-level state if this is the focused cast
         if host == self._active_cast_target:

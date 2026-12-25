@@ -130,6 +130,8 @@ Depuis le navigateur de médias, lorsque vous sélectionnez un programme, vous v
 *   **Lire sur cet appareil :** Lit localement dans votre navigateur (via le panneau latéral).
 *   **Caster sur … :** Une ligne par Chromecast trouvé sur le réseau ou ajouté dans les options.
 
+Pendant la lecture sur un Chromecast, le **Mode sonore** de la fenêtre du lecteur dans Home Assistant propose les pistes audio et les sous-titres du programme, avec l'audiodescription et les sous-titres pour malentendants quand il en a.
+
 ### Multi-Chromecast
 L'intégration permet de diffuser simultanément sur plusieurs Chromecasts :
 *   **Sessions indépendantes :** Lancez une émission sur un Chromecast et une autre sur un second, chaque session est indépendante.
@@ -193,7 +195,7 @@ Le code suit une structure modulaire :
 *   **`media_player.py`** : Entité media player HA, casting, lecture locale.
 *   **`text.py`** : Entité de recherche textuelle.
 *   **`chromecast.py`** : Connexion, contrôle et reconnexion Chromecast.
-*   **`cast_status.py`** : Lecture de ce que le statut d'un Chromecast dit du programme en cours et des publicités.
+*   **`cast_status.py`** : Lecture de ce que le statut d'un Chromecast dit du programme en cours, des pistes et des publicités.
 *   **`storage.py`** : Stockage persistant des positions de reprise de lecture.
 *   **`translations/`** : Traductions du flux de configuration (français, anglais).
 *   **`panel/src/molotov-panel.js`** : Panneau LitElement frontend.

@@ -154,15 +154,6 @@ def _disconnect_casts(casts: list[Any]) -> None:
             _LOGGER.debug("Failed to disconnect: %s", err)
 
 
-def get_active_cast(host: str) -> Any | None:
-    """Get an active cast connection for a host."""
-    with _cast_lock:
-        conn = _active_casts.get(host)
-        if conn is None:
-            return None
-        return conn.cast
-
-
 def get_cast_connection(host: str) -> CastConnection | None:
     """Get the full CastConnection for a host."""
     with _cast_lock:
@@ -830,11 +821,11 @@ async def async_cast_register_listener(
     )
 
 
-async def async_cast_select_track(
-    hass: HomeAssistant, host: str, track_id: int
+async def async_cast_select_tracks(
+    hass: HomeAssistant, host: str, track_ids: list[int]
 ) -> None:
-    """Select a specific track (audio/subtitle) on the Chromecast."""
-    await hass.async_add_executor_job(_cast_select_track, host, track_id)
+    """Play these audio and subtitle tracks on a Chromecast, and no others."""
+    await hass.async_add_executor_job(_cast_control, host, "select_tracks", track_ids)
 
 
 def _cast_register_listener(
@@ -864,22 +855,6 @@ def _cast_register_listener(
                 conn.status_handler = handler
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Failed to register listener: %s", err)
-
-
-def _cast_select_track(host: str, track_id: int) -> None:
-    cast = get_active_cast(host)
-    if not cast:
-        return
-    try:
-        # Enable the track (activates it)
-        cast.media_controller.enable_subtitle(
-            track_id
-        )  # enable_subtitle works for audio too in some versions, or update_active_track_ids
-        # Explicitly update active tracks
-        cast.media_controller.update_active_track_ids([track_id])
-        _LOGGER.debug("Selected track %s on %s", track_id, host)
-    except Exception as err:  # noqa: BLE001
-        _LOGGER.error("Failed to select track: %s", err)
 
 
 def _takes_commands(conn: CastConnection) -> bool:
@@ -967,6 +942,8 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         _LOGGER.info("Reconnected to %s, retrying %s", host, action)
 
     try:
+        from pychromecast.response_handler import WaitResponse
+
         ours = action.startswith(("volume", "mute")) or _wait_for_our_app(conn, action)
         if not ours and action != "stop":
             _LOGGER.warning("Our app no longer runs on %s, cannot %s", host, action)
@@ -991,6 +968,19 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
             remove_active_cast(host, conn)
         elif action == "seek" and args:
             mc.seek(args[0])
+        elif action == "select_tracks" and args:
+            # pychromecast only sends one
+            answer = WaitResponse(CAST_STATUS_TIMEOUT, action)
+            mc.send_message(
+                {
+                    "type": "EDIT_TRACKS_INFO",
+                    "activeTrackIds": args[0],
+                    "mediaSessionId": mc.status.media_session_id,
+                },
+                inc_session_id=True,
+                callback_function=answer.callback,
+            )
+            answer.wait_response()
         elif action == "volume" and args:
             cast.set_volume(args[0])
         elif action == "mute" and args:
