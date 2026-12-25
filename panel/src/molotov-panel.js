@@ -63,6 +63,32 @@ function decodeAssetPayload(mediaContentId) {
   }
 }
 
+// What follows an episode in the list it was chosen from, or -1. Recordings and
+// weekly shows are listed from the newest, the seasons of a drama from the last
+// one but the episodes of each in their order, which their numbers tell.
+function nextEpisodeIndex(episodes, index) {
+  const at = episodes.map(({ title }) => {
+    const [, season, number] = /^(?:S(\d+) ?)?(?:E(\d+))?/.exec(title);
+    // Some series list an episode twice, once as "S6 E8 S6 E8 - Its name"
+    const name = title.replace(/^S\d+ E\d+ (S\d+ E\d+ - )?/, "");
+    return { season, number: Number(number), name };
+  });
+  let rising = 0;
+  for (let i = 1; i < at.length; i++) {
+    if (at[i].season === at[i - 1].season) {
+      rising += Math.sign(at[i].number - at[i - 1].number) || 0;
+    }
+  }
+  const now = at[index];
+  const isSame = (ep) =>
+    ep && ep.season === now.season && ep.number === now.number && ep.name === now.name;
+  const step = rising > 0 ? 1 : -1;
+  let next = index + step;
+  while (isSame(at[next])) next += step;
+  if (step < 0 || (next < at.length && at[next].season === now.season)) return next;
+  return at.findIndex((ep) => Number(ep.season) === Number(now.season) + 1);
+}
+
 class MolotovPanel extends LitElement {
   static get properties() {
     return {
@@ -2793,8 +2819,8 @@ class MolotovPanel extends LitElement {
     // tearing down the playback state that the new playback just set up.
     if (this._episodePlaylist.length === 0 || this._episodeIndex < 0) return false;
 
-    const nextIndex = this._episodeIndex + 1;
-    if (nextIndex >= this._episodePlaylist.length) {
+    const nextIndex = nextEpisodeIndex(this._episodePlaylist, this._episodeIndex);
+    if (nextIndex < 0) {
       // Last episode — clear playlist
       this._episodePlaylist = [];
       this._episodeIndex = -1;
