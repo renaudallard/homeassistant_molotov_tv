@@ -33,7 +33,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -71,6 +71,8 @@ class CastConnection:
     # playing or failed.
     named: bool = False
     seen: bool = False
+    # Set when the link is lost before the device has answered that load.
+    lost: threading.Event = field(default_factory=threading.Event)
     # Registered again on a reconnection, as is the next one.
     status_listener: MediaStatusListener | None = None
     # What passes on each media status whole (see _status_handler).
@@ -121,17 +123,46 @@ def _status_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
     return StatusHandler()
 
 
+# What a status can tell besides the state of ours: another device has cast
+# something else, or what played before a load goes on, as the load was lost.
+REPLACED = "replaced"
+NOT_LOADED = "not loaded"
+
+
 def _is_from_elsewhere(conn: CastConnection, status: Any) -> bool:
     """Whether [status], of an address we never sent, is of another device's cast.
 
     Until ours has played, the address may be one the device gave to it: only its
     request is sure to name it as it was sent, and that status is an idle one.
     """
-    return conn.seen or (
-        conn.named
-        and status.player_is_idle
-        and status.idle_reason in (None, "INTERRUPTED")
+    return (
+        conn.seen
+        or is_load_lost(conn)
+        or (
+            conn.named
+            and status.player_is_idle
+            and status.idle_reason in (None, "INTERRUPTED")
+        )
     )
+
+
+def is_load_lost(conn: CastConnection | None) -> bool:
+    """Whether our last load went with the link, as far as the device has told."""
+    return conn is not None and conn.lost.is_set() and not conn.named
+
+
+def _lost_if_unanswered(
+    lost: threading.Event,
+) -> Callable[[bool, dict[str, Any] | None], None]:
+    """What a load is sent with, to set [lost] when it could not be, or when the
+    link went before the answer.
+    """
+
+    def answered(sent: bool, _answer: dict[str, Any] | None) -> None:
+        if not sent:
+            lost.set()
+
+    return answered
 
 
 class MediaStatusListener:
@@ -143,11 +174,11 @@ class MediaStatusListener:
     Those of what our last load replaces are left out. They come until the device
     has taken the load: its last one names ours already, as interrupted. Our
     receiver plays the address it was sent, so that tells them apart. The callback
-    is told when another device has cast something else.
+    also gets REPLACED or NOT_LOADED for a status that is not of ours.
     """
 
     def __init__(
-        self, conn: CastConnection, callback: Callable[[Any, bool], None]
+        self, conn: CastConnection, callback: Callable[[Any, str | None], None]
     ) -> None:
         """Initialize with callback function."""
         self._conn = conn
@@ -167,6 +198,9 @@ class MediaStatusListener:
                     conn.seen = True
             ours = address in (None, conn.last_asset_url)
             before = not ours and address in conn.sent
+            if before and is_load_lost(conn) and not status.player_is_idle:
+                self._callback(copy(status), NOT_LOADED)
+                return
             if not (ours or before or _is_from_elsewhere(conn, status)):
                 # A device that never names it must not go unheard for good
                 ours = time.time() - conn.timestamp > CAST_MEDIA_TIMEOUT
@@ -175,7 +209,7 @@ class MediaStatusListener:
                 # Kept by pychromecast, for the statuses that give none
                 status.duration = None
                 return
-            self._callback(copy(status), not ours)
+            self._callback(copy(status), None if ours else REPLACED)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Media status callback error: %s", err)
 
@@ -212,6 +246,7 @@ def set_active_cast(
     custom_data: dict[str, Any] | None = None,
     title: str | None = None,
     is_live: bool = False,
+    lost: threading.Event | None = None,
 ) -> None:
     """Store an active cast connection with metadata."""
     to_disconnect: list[Any] = []
@@ -232,7 +267,9 @@ def set_active_cast(
             timestamp=time.time(),
             app_id=app_id,
             last_asset_url=asset_url,
-            sent=frozenset((asset_url,)),
+            # What we sent before may play on, should this load be lost
+            sent=(existing.sent if existing else frozenset()) | {asset_url},
+            lost=lost or threading.Event(),
             last_content_type=content_type,
             last_custom_data=custom_data,
             last_title=title,
@@ -534,6 +571,7 @@ def _cast_media_blocking(
     )
 
     cast = None
+    lost = threading.Event()
 
     try:
         try:
@@ -591,6 +629,7 @@ def _cast_media_blocking(
                 title=title,
                 stream_type=stream_type,
                 media_info=media_info,
+                callback_function=_lost_if_unanswered(lost),
             )
         else:
             cast.media_controller.play_media(
@@ -598,7 +637,11 @@ def _cast_media_blocking(
                 content_type,
                 stream_type=stream_type,
                 media_info=media_info,
+                callback_function=_lost_if_unanswered(lost),
             )
+
+        if lost.is_set():
+            raise MolotovCastError(f"Chromecast '{cast_target}' was lost")
 
         _LOGGER.debug("Waiting for media controller to become active...")
         cast.media_controller.block_until_active(timeout=CAST_MEDIA_TIMEOUT)
@@ -614,6 +657,7 @@ def _cast_media_blocking(
             custom_data=custom_data,
             title=title,
             is_live=is_live,
+            lost=lost,
         )
         _LOGGER.debug("Stored active cast for %s", cast_target)
         # Don't disconnect - keep connection for controls
@@ -697,6 +741,8 @@ def _cast_switch_media_blocking(
         return False
     playing = conn.last_asset_url
 
+    lost = threading.Event()
+
     try:
         from pychromecast.controllers import media
 
@@ -725,6 +771,7 @@ def _cast_switch_media_blocking(
             conn.is_live = is_live
             conn.timestamp = time.time()
             conn.named = conn.seen = False
+            conn.lost = lost
 
         if title:
             cast.media_controller.play_media(
@@ -734,6 +781,7 @@ def _cast_switch_media_blocking(
                 current_time=start,
                 stream_type=stream_type,
                 media_info=media_info,
+                callback_function=_lost_if_unanswered(lost),
             )
         else:
             cast.media_controller.play_media(
@@ -742,7 +790,11 @@ def _cast_switch_media_blocking(
                 current_time=start,
                 stream_type=stream_type,
                 media_info=media_info,
+                callback_function=_lost_if_unanswered(lost),
             )
+
+        if lost.is_set():
+            raise MolotovCastError("the link was lost")
 
         cast.media_controller.block_until_active(timeout=CAST_MEDIA_TIMEOUT)
 
@@ -753,6 +805,7 @@ def _cast_switch_media_blocking(
         _LOGGER.warning("Quick switch failed on %s: %s", host, err)
         with _cast_lock:
             conn.last_asset_url = playing
+            conn.lost = threading.Event()
         return False
 
 
