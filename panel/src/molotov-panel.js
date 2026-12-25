@@ -1715,6 +1715,8 @@ class MolotovPanel extends LitElement {
     // Fetch episodes if not cached
     if (!this._recordingEpisodes[recordingId]) {
       await this._fetchRecordingEpisodes(recording);
+      // Left meanwhile: a TV may still play it, this page may not
+      if (!this.isConnected && this._isLocalPlayback()) return;
     }
 
     // If no episodes found (or only 1), play the recording directly
