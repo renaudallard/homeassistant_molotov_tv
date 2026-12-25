@@ -196,7 +196,8 @@ Le code suit une structure modulaire :
 *   **`browse.py`** : Construction de l'arborescence du navigateur de médias.
 *   **`media_player.py`** : Entité media player HA, casting, lecture locale.
 *   **`text.py`** : Entité de recherche textuelle.
-*   **`chromecast.py`** : Connexion, contrôle et reconnexion Chromecast.
+*   **`chromecast.py`** : Connexion, cast et reconnexion Chromecast.
+*   **`cast_control.py`** : Commandes envoyées à ce qui joue sur un Chromecast.
 *   **`cast_status.py`** : Lecture de ce que le statut d'un Chromecast dit du programme en cours, des pistes et des publicités.
 *   **`storage.py`** : Stockage persistant des positions de reprise de lecture.
 *   **`translations/`** : Traductions du flux de configuration (français, anglais).
