@@ -67,8 +67,10 @@ class CastConnection:
     last_custom_data: dict[str, Any] | None = None
     last_title: str | None = None
     is_live: bool = False
-    # Whether a status has shown what we loaded last, playing.
+    # Whether a status has named what we loaded last, and whether one has shown it
+    # playing or failed.
     named: bool = False
+    seen: bool = False
     # Registered again on a reconnection, as is the next one.
     status_listener: MediaStatusListener | None = None
     # What passes on each media status whole (see _status_handler).
@@ -119,14 +121,16 @@ def _status_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
     return StatusHandler()
 
 
-def _plays_ours(conn: CastConnection, status: Any) -> bool:
-    """Whether [status] shows what we loaded last, playing.
+def _is_from_elsewhere(conn: CastConnection, status: Any) -> bool:
+    """Whether [status], of an address we never sent, is of another device's cast.
 
-    Until it plays, the address may be that of our request, given back as it was.
+    Until ours has played, the address may be one the device gave to it: only its
+    request is sure to name it as it was sent, and that status is an idle one.
     """
-    return status.content_id == conn.last_asset_url and status.player_state in (
-        "PLAYING",
-        "PAUSED",
+    return conn.seen or (
+        conn.named
+        and status.player_is_idle
+        and status.idle_reason in (None, "INTERRUPTED")
     )
 
 
@@ -138,9 +142,8 @@ class MediaStatusListener:
 
     Those of what our last load replaces are left out. They come until the device
     has taken the load: its last one names ours already, as interrupted. Our
-    receiver plays the address it was sent, so that tells them apart. Once ours
-    has played, another address was cast by another device, which the callback is
-    told.
+    receiver plays the address it was sent, so that tells them apart. The callback
+    is told when another device has cast something else.
     """
 
     def __init__(
@@ -155,11 +158,16 @@ class MediaStatusListener:
         try:
             conn = self._conn
             address = status.content_id
-            if _plays_ours(conn, status):
+            if address == conn.last_asset_url:
                 conn.named = True
+                if (
+                    status.player_state in ("PLAYING", "PAUSED")
+                    or status.idle_reason == "ERROR"
+                ):
+                    conn.seen = True
             ours = address in (None, conn.last_asset_url)
             before = not ours and address in conn.sent
-            if not (ours or before or conn.named):
+            if not (ours or before or _is_from_elsewhere(conn, status)):
                 # A device that never names it must not go unheard for good
                 ours = time.time() - conn.timestamp > CAST_MEDIA_TIMEOUT
                 before = not ours
@@ -716,7 +724,7 @@ def _cast_switch_media_blocking(
             conn.last_title = title
             conn.is_live = is_live
             conn.timestamp = time.time()
-            conn.named = False
+            conn.named = conn.seen = False
 
         if title:
             cast.media_controller.play_media(
