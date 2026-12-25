@@ -932,6 +932,11 @@ class MolotovPanel extends LitElement {
         background: var(--secondary-background-color);
       }
 
+      .dead {
+        opacity: 0.6;
+        pointer-events: none;
+      }
+
       .expand-icon {
         color: var(--secondary-text-color);
         transition: transform 0.2s;
@@ -1824,15 +1829,19 @@ class MolotovPanel extends LitElement {
         item.media_content_id.startsWith("recording:") ||
         item.can_play
       )
-      .map((item) => {
-        const payload = decodeAssetPayload(item.media_content_id);
-        return {
-          mediaContentId: item.media_content_id,
-          title: item.title,
-          thumbnail: item.thumbnail,
-          description: payload?.desc || null,
-        };
-      });
+      .map((item) => this._parseItem(item));
+  }
+
+  _parseItem(item) {
+    return {
+      mediaContentId: item.media_content_id,
+      title: item.title,
+      thumbnail: item.thumbnail,
+      isSeries: item.media_content_id.startsWith("program_episodes:"),
+      // To come or locked, which its title shows
+      isDead: !item.can_play && !item.can_expand,
+      description: decodeAssetPayload(item.media_content_id)?.desc || null,
+    };
   }
 
   _initPlaybackFlags() {
@@ -1985,10 +1994,10 @@ class MolotovPanel extends LitElement {
       });
 
       if (result && result.children) {
-        // Filter to get actual replays (items after separator with replay: prefix)
+        // The replays are programmes to play and series that open on their episodes
         const replays = result.children
-          .filter((item) => item.media_content_id.startsWith("replay:"))
-          .map((item) => this._parseReplayItem(item, channel));
+          .filter((item) => /^(replay|program_episodes|root)(:|$)/.test(item.media_content_id))
+          .map((item) => ({ ...this._parseItem(item), channelName: channel.name }));
 
         this._channelPrograms = { ...this._channelPrograms, [channelId]: replays };
       }
@@ -1999,17 +2008,6 @@ class MolotovPanel extends LitElement {
 
     this._loadingPrograms = { ...this._loadingPrograms, [channelId]: false };
     this.requestUpdate();
-  }
-
-  _parseReplayItem(item, channel) {
-    const payload = decodeAssetPayload(item.media_content_id);
-    return {
-      mediaContentId: item.media_content_id,
-      title: item.title,
-      thumbnail: item.thumbnail,
-      channelName: channel.name,
-      description: payload?.desc || null,
-    };
   }
 
   async _playReplay(replay) {
@@ -2089,7 +2087,7 @@ class MolotovPanel extends LitElement {
       if (result && result.children) {
         const rawResults = result.children
           .filter((item) => item.media_content_id.startsWith("search_result:"))
-          .map((item) => this._parseSearchResult(item));
+          .map((item) => this._parseItem(item));
 
         // Pre-fetch episodes for all results and filter out those with none
         const resultsWithEpisodes = await this._filterResultsWithEpisodes(rawResults, entityId, token);
@@ -2141,18 +2139,6 @@ class MolotovPanel extends LitElement {
 
     const resolvedResults = await Promise.all(episodePromises);
     return resolvedResults.filter((r) => r !== null);
-  }
-
-  _parseSearchResult(item) {
-    // Decode payload to get description
-    const payload = decodeAssetPayload(item.media_content_id);
-    return {
-      mediaContentId: item.media_content_id,
-      title: item.title,
-      thumbnail: item.thumbnail,
-      mediaClass: item.media_class,
-      description: payload?.desc || null,
-    };
   }
 
   _clearSearch() {
@@ -3396,36 +3382,43 @@ class MolotovPanel extends LitElement {
           </div>
         </div>
         ${isExpanded
-          ? html`
-              <div class="episodes-list">
-                ${isLoadingEpisodes
-                  ? html`<div class="episodes-loading">Chargement des episodes...</div>`
-                  : episodes.length > 0
-                  ? episodes.map(
-                      (episode) => html`
-                        <div
-                          class="episode-item"
-                          role="button"
-                          tabindex="0"
-                          @click=${() => this._playRecordingEpisode(episode, recording.title)}
-                          @keydown=${(e) => this._activateOnKey(e, () => this._playRecordingEpisode(episode, recording.title))}
-                        >
-                          ${episode.thumbnail
-                            ? html`<img class="episode-thumb" src=${episode.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
-                            : ""}
-                          <div class="episode-info">
-                            <div class="episode-title">${episode.title}</div>
-                            ${episode.description
-                              ? html`<div class="episode-desc">${episode.description}</div>`
-                              : ""}
-                          </div>
-                        </div>
-                      `
-                    )
-                  : html`<div class="episodes-empty">Aucun episode disponible</div>`}
-              </div>
-            `
+          ? this._renderEpisodes(episodes, isLoadingEpisodes, (episode) =>
+              this._playRecordingEpisode(episode, recording.title)
+            )
           : ""}
+      </div>
+    `;
+  }
+
+  // The episodes of an open series or folder; [play] gets the one chosen
+  _renderEpisodes(episodes, isLoading, play) {
+    return html`
+      <div class="episodes-list">
+        ${isLoading
+          ? html`<div class="episodes-loading">Chargement des episodes...</div>`
+          : episodes.length > 0
+          ? episodes.map(
+              (episode) => html`
+                <div
+                  class="episode-item"
+                  role="button"
+                  tabindex="0"
+                  @click=${() => play(episode)}
+                  @keydown=${(e) => this._activateOnKey(e, () => play(episode))}
+                >
+                  ${episode.thumbnail
+                    ? html`<img class="episode-thumb" src=${episode.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
+                    : ""}
+                  <div class="episode-info">
+                    <div class="episode-title">${episode.title}</div>
+                    ${episode.description
+                      ? html`<div class="episode-desc">${episode.description}</div>`
+                      : ""}
+                  </div>
+                </div>
+              `
+            )
+          : html`<div class="episodes-empty">Aucun episode disponible</div>`}
       </div>
     `;
   }
@@ -3487,35 +3480,9 @@ class MolotovPanel extends LitElement {
           </div>
         </div>
         ${isExpanded
-          ? html`
-              <div class="episodes-list">
-                ${isLoadingEpisodes
-                  ? html`<div class="episodes-loading">Chargement des episodes...</div>`
-                  : episodes.length > 0
-                  ? episodes.map(
-                      (episode) => html`
-                        <div
-                          class="episode-item"
-                          role="button"
-                          tabindex="0"
-                          @click=${() => this._playEpisode(episode, result.title)}
-                          @keydown=${(e) => this._activateOnKey(e, () => this._playEpisode(episode, result.title))}
-                        >
-                          ${episode.thumbnail
-                            ? html`<img class="episode-thumb" src=${episode.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
-                            : ""}
-                          <div class="episode-info">
-                            <div class="episode-title">${episode.title}</div>
-                            ${episode.description
-                              ? html`<div class="episode-desc">${episode.description}</div>`
-                              : ""}
-                          </div>
-                        </div>
-                      `
-                    )
-                  : html`<div class="episodes-empty">Aucun episode disponible</div>`}
-              </div>
-            `
+          ? this._renderEpisodes(episodes, isLoadingEpisodes, (episode) =>
+              this._playEpisode(episode, result.title)
+            )
           : ""}
       </div>
     `;
@@ -3575,32 +3542,54 @@ class MolotovPanel extends LitElement {
                 ${isLoadingPrograms
                   ? html`<div class="replay-loading">Chargement...</div>`
                   : programs.length > 0
-                  ? programs.map(
-                      (replay) => html`
-                        <div
-                          class="replay-item"
-                          role="button"
-                          tabindex="0"
-                          @click=${() => this._playReplay(replay)}
-                          @keydown=${(e) => this._activateOnKey(e, () => this._playReplay(replay))}
-                        >
-                          ${replay.thumbnail
-                            ? html`<img class="replay-thumb" src=${replay.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
-                            : ""}
-                          <div class="replay-item-info">
-                            <span class="replay-item-title">${replay.title}</span>
-                            ${replay.description
-                              ? html`<span class="replay-item-desc">${replay.description}</span>`
-                              : ""}
-                          </div>
-                        </div>
-                      `
-                    )
+                  ? programs.map((replay) => this._renderReplayItem(replay))
                   : html`<div class="replay-empty">Aucun replay disponible</div>`}
               </div>
             `
           : ""}
       </div>
+    `;
+  }
+
+  _renderReplayItem(replay) {
+    const id = replay.mediaContentId;
+    const isExpanded = this._expandedResults[id];
+    const activate = (e) =>
+      replay.isSeries ? this._toggleResultExpand(e, replay) : this._playReplay(replay);
+    const about = html`
+      ${replay.thumbnail
+        ? html`<img class="replay-thumb" src=${replay.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
+        : ""}
+      <div class="replay-item-info">
+        <span class="replay-item-title">${replay.title}</span>
+        ${replay.description
+          ? html`<span class="replay-item-desc">${replay.description}</span>`
+          : ""}
+      </div>
+    `;
+    if (replay.isDead) return html`<div class="replay-item dead">${about}</div>`;
+
+    return html`
+      <div
+        class="replay-item"
+        role="button"
+        tabindex="0"
+        @click=${activate}
+        @keydown=${(e) => this._activateOnKey(e, () => activate(e))}
+      >
+        ${replay.isSeries
+          ? html`<ha-icon
+              class="expand-icon ${isExpanded ? "expanded" : ""}"
+              icon="mdi:chevron-right"
+            ></ha-icon>`
+          : ""}
+        ${about}
+      </div>
+      ${isExpanded
+        ? this._renderEpisodes(this._resultEpisodes[id] || [], this._loadingEpisodes[id], (episode) =>
+            this._playEpisode(episode, replay.title)
+          )
+        : ""}
     `;
   }
 

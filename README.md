@@ -100,7 +100,7 @@ L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre l
 *   **Onglet Direct :** Liste des chaînes avec le programme en cours et les horaires (EPG).
 *   **Onglet Ce soir :** Guide des programmes de la soirée par chaîne avec indicateur de direct. Affiche les programmes commençant entre 20h et minuit, ainsi que ceux commençant avant 20h s'ils se terminent après 21h. En journée, affiche les ~30 chaînes couvertes par l'EPG. Pendant le prime time (à partir de 20h), les programmes en cours de toutes les chaînes abonnées s'ajoutent automatiquement.
 *   **Onglet Enregistrements :** Vos enregistrements, rangés par émission comme dans « Mes vidéos » : une émission s'ouvre sur ses épisodes enregistrés, un enregistrement seul se lit directement.
-*   **Replay par chaîne :** Cliquez sur le bouton "Replay" d'une chaîne pour voir et lire les programmes disponibles en replay.
+*   **Replay par chaîne :** Cliquez sur le bouton "Replay" d'une chaîne pour voir et lire les programmes disponibles en replay ; une série s'ouvre sur ses épisodes.
 *   **Recherche intégrée :** Barre de recherche pour trouver du contenu avec affichage des épisodes disponibles.
 *   **Sélecteur Chromecast :** Choisissez la cible de lecture (cet appareil ou un Chromecast) directement depuis l'en-tête.
 *   **Lecture intégrée :** Cliquez sur une chaîne pour lancer la lecture directement dans le panneau.

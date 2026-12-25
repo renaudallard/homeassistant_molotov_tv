@@ -137,7 +137,7 @@ def build_channels_browse(data: EpgData) -> BrowseMedia:
     )
 
 
-def _asset_to_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
+def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
     """Build one browse child from an asset.
 
     A series (or a programme container) is browsed into for its episodes; an
@@ -230,7 +230,7 @@ def build_assets_browse(
 ) -> BrowseMedia:
     """Build a browse list from assets, saying [empty] when there are none."""
     children: list[BrowseMedia] = [
-        _asset_to_browse_child(asset, prefix) for asset in assets
+        asset_browse_child(asset, prefix) for asset in assets
     ]
 
     if not children:
@@ -264,7 +264,7 @@ def build_search_results_browse(
 ) -> BrowseMedia:
     """Build a BrowseMedia with search results."""
     children: list[BrowseMedia] = [
-        _asset_to_browse_child(asset, MEDIA_SEARCH_RESULT_PREFIX) for asset in assets
+        asset_browse_child(asset, MEDIA_SEARCH_RESULT_PREFIX) for asset in assets
     ]
 
     if not children:

@@ -62,6 +62,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import MolotovApi, MolotovApiError
 from .browse import (
+    asset_browse_child,
     async_fetch_channel_catch_up,
     async_fetch_credits_start,
     async_fetch_program_episodes,
@@ -143,7 +144,6 @@ from .coordinator import MolotovEpgCoordinator
 from .helpers import (
     decode_asset_payload_from_media_id,
     discover_cast_targets_blocking,
-    encode_asset_payload,
     extract_host_from_device_info,
     extract_host_from_device_registry,
     find_channel,
@@ -1644,34 +1644,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     can_expand=False,
                 )
             )
-            for asset in replays:
-                payload_data = {
-                    "url": asset.asset_url,
-                    "title": asset.title,
-                    "live": asset.is_live,
-                }
-                if asset.program_id:
-                    payload_data["program_id"] = asset.program_id
-                if asset.channel_id:
-                    payload_data["channel_id"] = asset.channel_id
-                if asset.description:
-                    payload_data["desc"] = asset.description
-
-                payload = encode_asset_payload(payload_data)
-                display_title = asset.title
-                if asset.episode_title:
-                    display_title = f"{asset.title} - {asset.episode_title}"
-                children.append(
-                    BrowseMedia(
-                        title=display_title,
-                        media_class=MediaClass.VIDEO,
-                        media_content_id=f"{MEDIA_REPLAY_PREFIX}:{payload}",
-                        media_content_type=MEDIA_REPLAY_PREFIX,
-                        can_play=False,
-                        can_expand=True,
-                        thumbnail=asset.thumbnail or asset.poster,
-                    )
-                )
+            children.extend(
+                asset_browse_child(asset, MEDIA_REPLAY_PREFIX) for asset in replays
+            )
 
         return BrowseMedia(
             title=channel.label,
