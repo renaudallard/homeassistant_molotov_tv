@@ -3911,6 +3911,7 @@ class MolotovPanel extends LitElement {
       });
       this._focusedCastHost = host;
       this._castTarget = host;
+      this._castAsked = null;
       this._castTitle = info.title || "En cours de lecture";
       console.log("[Molotov Panel] Focused cast:", host);
     } catch (err) {
