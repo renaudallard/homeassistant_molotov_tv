@@ -2413,6 +2413,8 @@ class MolotovPanel extends LitElement {
     // Load dash.js if needed
     if (!window.dashjs) {
       await this._loadDashJs();
+      // Left meanwhile: it would play out of sight, with nothing to stop it
+      if (!this.isConnected) return;
     }
 
     // Cleanup existing player
