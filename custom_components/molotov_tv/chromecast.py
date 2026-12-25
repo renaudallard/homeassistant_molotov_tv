@@ -32,6 +32,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -70,10 +71,14 @@ class CastConnection:
     last_custom_data: dict[str, Any] | None = None
     last_title: str | None = None
     is_live: bool = False
+    # Whether a status has shown what we loaded last, playing.
+    named: bool = False
     listeners: list[Any] = field(default_factory=list)
     # What passes on each media status whole (see _status_handler), registered
     # again on a reconnection.
     status_handler: Any = None
+    # The addresses that this connection has sent.
+    sent: frozenset[str | None] = frozenset()
 
 
 # Store active cast connections for control: host -> CastConnection
@@ -118,21 +123,51 @@ def _status_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
     return StatusHandler()
 
 
+def _plays_ours(conn: CastConnection, status: Any) -> bool:
+    """Whether [status] shows what we loaded last, playing.
+
+    Until it plays, the address may be that of our request, given back as it was.
+    """
+    return status.content_id == conn.last_asset_url and status.player_state in (
+        "PLAYING",
+        "PAUSED",
+    )
+
+
 class MediaStatusListener:
-    """Wrapper class for media status callbacks.
+    """Passes the media statuses of [conn] on, as they are when they come.
 
     pychromecast expects a listener object with new_media_status method,
-    not a plain callback function.
+    not a plain callback function, and changes the status it gives later on.
+
+    Those of what our last load replaces are left out. They come until the device
+    has taken the load: its last one names ours already, as interrupted. Our
+    receiver plays the address it was sent, so that tells them apart.
     """
 
-    def __init__(self, callback: Callable[[Any], None]) -> None:
+    def __init__(self, conn: CastConnection, callback: Callable[[Any], None]) -> None:
         """Initialize with callback function."""
+        self._conn = conn
         self._callback = callback
 
     def new_media_status(self, status: Any) -> None:
         """Called by pychromecast when media status changes."""
         try:
-            self._callback(status)
+            conn = self._conn
+            address = status.content_id
+            if _plays_ours(conn, status):
+                conn.named = True
+            ours = address in (None, conn.last_asset_url)
+            before = not ours and address in conn.sent
+            if not (ours or before or conn.named):
+                # A device that never names it must not go unheard for good
+                ours = time.time() - conn.timestamp > CAST_MEDIA_TIMEOUT
+                before = not ours
+            if before or (ours and status.idle_reason == "INTERRUPTED"):
+                # Kept by pychromecast, for the statuses that give none
+                status.duration = None
+                return
+            self._callback(copy(status))
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Media status callback error: %s", err)
 
@@ -191,6 +226,7 @@ def set_active_cast(
             timestamp=time.time(),
             app_id=app_id,
             last_asset_url=asset_url,
+            sent=frozenset((asset_url,)),
             last_content_type=content_type,
             last_custom_data=custom_data,
             last_title=title,
@@ -650,6 +686,7 @@ def _cast_switch_media_blocking(
     if not conn or not is_cast_connected(host):
         _LOGGER.debug("No active connection for %s, cannot quick switch", host)
         return False
+    playing = conn.last_asset_url
 
     try:
         from pychromecast.controllers import media
@@ -668,6 +705,17 @@ def _cast_switch_media_blocking(
 
         # The statuses sent while the new media loads would still give the old one
         cast.media_controller.status.duration = None
+
+        # Before the load, as its statuses are known by it
+        with _cast_lock:
+            conn.last_asset_url = asset_url
+            conn.sent |= {asset_url}
+            conn.last_content_type = content_type
+            conn.last_custom_data = custom_data
+            conn.last_title = title
+            conn.is_live = is_live
+            conn.timestamp = time.time()
+            conn.named = False
 
         if title:
             cast.media_controller.play_media(
@@ -689,20 +737,13 @@ def _cast_switch_media_blocking(
 
         cast.media_controller.block_until_active(timeout=CAST_MEDIA_TIMEOUT)
 
-        # Update connection metadata
-        with _cast_lock:
-            conn.last_asset_url = asset_url
-            conn.last_content_type = content_type
-            conn.last_custom_data = custom_data
-            conn.last_title = title
-            conn.is_live = is_live
-            conn.timestamp = time.time()
-
         _LOGGER.info("Quick switch successful on %s: %s", host, title)
         return True
 
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Quick switch failed on %s: %s", host, err)
+        with _cast_lock:
+            conn.last_asset_url = playing
         return False
 
 
@@ -836,16 +877,13 @@ def _cast_register_listener(
     if not conn:
         return
     try:
-        # Wrap callback in MediaStatusListener if it's a plain function
-        if callable(callback) and not isinstance(callback, MediaStatusListener):
-            listener = MediaStatusListener(callback)
-        else:
-            listener = callback
+        listener = MediaStatusListener(conn, callback)
+        if _plays_ours(conn, conn.cast.media_controller.status):
+            conn.named = True
         conn.cast.media_controller.register_status_listener(listener)
         # Store listener for reconnection
         with _cast_lock:
-            if listener not in conn.listeners:
-                conn.listeners.append(listener)
+            conn.listeners.append(listener)
         _LOGGER.debug("Registered status listener for %s", host)
         if on_status is not None:
             handler = _status_handler(on_status)
