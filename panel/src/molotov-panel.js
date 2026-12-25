@@ -1823,12 +1823,7 @@ class MolotovPanel extends LitElement {
 
   _parseEpisodeChildren(children) {
     return children
-      .filter((item) =>
-        item.media_content_id.startsWith("episode:") ||
-        item.media_content_id.startsWith("replay:") ||
-        item.media_content_id.startsWith("recording:") ||
-        item.can_play
-      )
+      .filter((item) => /^(episode|recording):/.test(item.media_content_id))
       .map((item) => this._parseItem(item));
   }
 
@@ -2084,19 +2079,12 @@ class MolotovPanel extends LitElement {
       });
       if (token !== this._searchToken) return;
 
-      if (result && result.children) {
-        const rawResults = result.children
-          .filter((item) => item.media_content_id.startsWith("search_result:"))
-          .map((item) => this._parseItem(item));
-
-        // Pre-fetch episodes for all results and filter out those with none
-        const resultsWithEpisodes = await this._filterResultsWithEpisodes(rawResults, entityId, token);
-        if (token !== this._searchToken) return;
-        this._searchResults = resultsWithEpisodes;
-        console.log(`[Molotov Panel] Found ${this._searchResults.length} results with episodes for "${query}"`);
-      } else {
-        this._searchResults = [];
-      }
+      // Programmes to play, series that open on their episodes, channels, and
+      // what is to come
+      this._searchResults = (result?.children || [])
+        .filter((item) => /^(search_result|program_episodes|live|root)(:|$)/.test(item.media_content_id))
+        .map((item) => this._parseItem(item));
+      console.log(`[Molotov Panel] Found ${this._searchResults.length} results for "${query}"`);
     } catch (err) {
       if (token !== this._searchToken) return;
       console.error("[Molotov Panel] Search failed:", err);
@@ -2108,37 +2096,10 @@ class MolotovPanel extends LitElement {
     this.requestUpdate();
   }
 
-  async _filterResultsWithEpisodes(results, entityId, token) {
-    // Fetch episodes for all results in parallel
-    const episodePromises = results.map(async (result) => {
-      try {
-        const browseResult = await this.hass.callWS({
-          type: "media_player/browse_media",
-          entity_id: entityId,
-          media_content_id: result.mediaContentId,
-          media_content_type: "search_result",
-        });
-
-        if (browseResult && browseResult.children) {
-          const episodes = this._parseEpisodeChildren(browseResult.children);
-
-          if (episodes.length > 0) {
-            // Cache the episodes only if this search is still current.
-            if (token === undefined || token === this._searchToken) {
-              this._resultEpisodes = { ...this._resultEpisodes, [result.mediaContentId]: episodes };
-            }
-            return result;
-          }
-        }
-        return null;
-      } catch (err) {
-        console.error(`[Molotov Panel] Failed to check episodes for "${result.title}":`, err);
-        return null;
-      }
-    });
-
-    const resolvedResults = await Promise.all(episodePromises);
-    return resolvedResults.filter((r) => r !== null);
+  _playResult(result) {
+    if (!result.mediaContentId.startsWith("live:")) return this._playEpisode(result, result.title);
+    // A channel, or what is on it now, whose title it then has
+    return this._playChannel({ name: result.title, mediaContentId: result.mediaContentId });
   }
 
   _clearSearch() {
@@ -3455,6 +3416,22 @@ class MolotovPanel extends LitElement {
     const isExpanded = this._expandedResults[resultId];
     const episodes = this._resultEpisodes[resultId] || [];
     const isLoadingEpisodes = this._loadingEpisodes[resultId];
+    const activate = (e) =>
+      result.isSeries ? this._toggleResultExpand(e, result) : this._playResult(result);
+    const about = html`
+      ${result.thumbnail
+        ? html`<img class="search-result-thumb" src=${result.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
+        : ""}
+      <div class="search-result-info">
+        <div class="search-result-title">${result.title}</div>
+        ${result.description
+          ? html`<div class="search-result-subtitle">${result.description}</div>`
+          : ""}
+      </div>
+    `;
+    if (result.isDead) {
+      return html`<div class="search-result-row"><div class="search-result-main dead">${about}</div></div>`;
+    }
 
     return html`
       <div class="search-result-row">
@@ -3462,22 +3439,14 @@ class MolotovPanel extends LitElement {
           class="search-result-main"
           role="button"
           tabindex="0"
-          @click=${(e) => this._toggleResultExpand(e, result)}
-          @keydown=${(e) => this._activateOnKey(e, () => this._toggleResultExpand(e, result))}
+          @click=${activate}
+          @keydown=${(e) => this._activateOnKey(e, () => activate(e))}
         >
           <ha-icon
             class="expand-icon ${isExpanded ? "expanded" : ""}"
-            icon="mdi:chevron-right"
+            icon=${result.isSeries ? "mdi:chevron-right" : "mdi:play-circle-outline"}
           ></ha-icon>
-          ${result.thumbnail
-            ? html`<img class="search-result-thumb" src=${result.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
-            : ""}
-          <div class="search-result-info">
-            <div class="search-result-title">${result.title}</div>
-            ${result.description
-              ? html`<div class="search-result-subtitle">${result.description}</div>`
-              : ""}
-          </div>
+          ${about}
         </div>
         ${isExpanded
           ? this._renderEpisodes(episodes, isLoadingEpisodes, (episode) =>

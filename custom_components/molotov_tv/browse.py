@@ -40,6 +40,7 @@ from .const import (
     MEDIA_CHANNEL_PREFIX,
     MEDIA_CHANNELS,
     MEDIA_EPISODE_PREFIX,
+    MEDIA_LIVE_PREFIX,
     MEDIA_NOW_PLAYING,
     MEDIA_PROGRAM_EPISODES_PREFIX,
     MEDIA_RECORDINGS,
@@ -176,14 +177,21 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
             thumbnail=asset.thumbnail,
         )
 
-    is_container = (
-        (
-            asset.asset_type in ("program", "serie")
-            or (asset.asset_type == "vod" and not asset.episode_id)
+    if asset.is_live:
+        return BrowseMedia(
+            title=display_title,
+            media_class=MediaClass.CHANNEL,
+            media_content_id=f"{MEDIA_LIVE_PREFIX}:{asset.channel_id}",
+            media_content_type=MEDIA_LIVE_PREFIX,
+            can_play=False,
+            can_expand=True,
+            thumbnail=asset.thumbnail or asset.poster,
         )
-        and asset.program_id
-        and not asset.is_live
-    )
+
+    is_container = (
+        asset.asset_type in ("program", "serie")
+        or (asset.asset_type == "vod" and not asset.episode_id)
+    ) and asset.program_id
     if is_container:
         return BrowseMedia(
             title=display_title,
@@ -202,12 +210,7 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
         "url": asset.asset_url,
         "title": asset.title,
         "thumb": asset.thumbnail or asset.poster,
-        "live": asset.is_live,
     }
-    if asset.program_id:
-        payload_data["program_id"] = asset.program_id
-    if asset.channel_id:
-        payload_data["channel_id"] = asset.channel_id
     if asset.description:
         payload_data["desc"] = asset.description
     payload = encode_asset_payload(payload_data)
@@ -520,7 +523,6 @@ async def async_fetch_program_episodes(
     channel_id: str,
     program_id: str,
     title: str | None,
-    thumbnail: str | None,
 ) -> BrowseMedia:
     """Fetch and display all episodes for a series."""
     children: list[BrowseMedia] = []
@@ -561,5 +563,4 @@ async def async_fetch_program_episodes(
         can_play=False,
         can_expand=True,
         children=children,
-        thumbnail=thumbnail,
     )

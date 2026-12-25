@@ -757,7 +757,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return await self._async_browse_cast_targets(data, media_content_id)
 
         if media_content_id.startswith(f"{MEDIA_REPLAY_PREFIX}:"):
-            return await self._async_browse_replay_or_episodes(data, media_content_id)
+            return await self._async_browse_cast_targets(data, media_content_id)
 
         if media_content_id.startswith(f"{MEDIA_PROGRAM_EPISODES_PREFIX}:"):
             return await self._async_browse_program_episodes(media_content_id)
@@ -789,7 +789,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 return await self._async_browse_search_results(unquote(search_query))
 
         if media_content_id.startswith(f"{MEDIA_SEARCH_RESULT_PREFIX}:"):
-            return await self._async_browse_replay_or_episodes(data, media_content_id)
+            return await self._async_browse_cast_targets(data, media_content_id)
 
         return build_root_browse()
 
@@ -1493,51 +1493,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 ],
             )
 
-    async def _async_browse_replay_or_episodes(
-        self,
-        data: EpgData,
-        media_content_id: str,
-    ) -> BrowseMedia:
-        """Browse replay - show episodes if program_id available, else cast targets."""
-        payload = decode_asset_payload_from_media_id(media_content_id)
-
-        _LOGGER.debug(
-            "Replay/recording payload: %s",
-            payload if payload else "None",
-        )
-
-        if payload:
-            program_id = payload.get("program_id")
-            channel_id = payload.get("channel_id")
-
-            _LOGGER.debug(
-                "Extracted program_id=%s, channel_id=%s from payload",
-                program_id,
-                channel_id,
-            )
-
-            if program_id and channel_id:
-                _LOGGER.debug(
-                    "Fetching episodes for program_id=%s, channel_id=%s",
-                    program_id,
-                    channel_id,
-                )
-                return await async_fetch_program_episodes(
-                    self._api,
-                    channel_id,
-                    program_id,
-                    payload.get("title"),
-                    payload.get("thumb"),
-                )
-            else:
-                _LOGGER.debug(
-                    "Missing program info - program_id=%s, channel_id=%s, falling back to cast targets",
-                    program_id,
-                    channel_id,
-                )
-
-        return await self._async_browse_cast_targets(data, media_content_id)
-
     async def _async_browse_program_episodes(
         self, media_content_id: str
     ) -> BrowseMedia:
@@ -1551,7 +1506,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         title = parts[3] if len(parts) > 3 else None
 
         return await async_fetch_program_episodes(
-            self._api, channel_id, program_id, title, None
+            self._api, channel_id, program_id, title
         )
 
     async def _async_browse_programs(
