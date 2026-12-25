@@ -2257,11 +2257,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Send seek command to focused cast."""
         session = self._focused_session
         if session:
-            if not await async_cast_seek(self.hass, session.host, position):
-                return
-            session.position = position
-            session.position_updated_at = dt_util.utcnow()
-            self.async_write_ha_state()
+            # The status it answers with says where it went: a place that is not
+            # aired yet gives the live point.
+            await async_cast_seek(self.hass, session.host, position)
 
     async def async_set_volume_level(self, volume: float) -> None:
         """Set volume level on focused cast."""

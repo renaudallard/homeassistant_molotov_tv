@@ -2297,9 +2297,11 @@ class MolotovPanel extends LitElement {
         console.log("[Molotov Panel] Cast playback detected:", castTarget, "total casts:", Object.keys(activeCasts).length);
       }
       // Update playback state from entity (focused cast)
-      this._castPositionUpdatedAt = state.attributes.media_position_updated_at
+      const updatedAt = state.attributes.media_position_updated_at
         ? new Date(state.attributes.media_position_updated_at).getTime() / 1000
         : null;
+      const moved = updatedAt !== this._castPositionUpdatedAt;
+      this._castPositionUpdatedAt = updatedAt;
       this._castBasePosition = state.attributes.media_position || 0;
       this._castDuration = state.attributes.media_duration || 0;
       this._volume = state.attributes.volume_level ?? 0.5;
@@ -2307,6 +2309,7 @@ class MolotovPanel extends LitElement {
       this._paused = state.state === "paused";
       this._castTitle = state.attributes.media_title || this._castTitle;
       this._castIsLive = state.attributes.is_live || false;
+      if (moved) this._updateCastProgress();
     } else if (this._castPlaying) {
       // No active casts but we were casting: the next episode follows one played
       // to its end, not a cast that was stopped or lost. If it started, keep
@@ -3981,12 +3984,6 @@ class MolotovPanel extends LitElement {
     }
   }
 
-  _setCastPosition(position) {
-    this._castTime = position;
-    this._castBasePosition = position;
-    this._castPositionUpdatedAt = Date.now() / 1000;
-  }
-
   async _castSeek(position) {
     const entityId = this._getEntityId();
     if (!entityId) return;
@@ -3996,7 +3993,6 @@ class MolotovPanel extends LitElement {
         entity_id: entityId,
         seek_position: position,
       });
-      this._setCastPosition(position);
     } catch (err) {
       console.error("[Molotov Panel] Cast seek failed:", err);
     }
