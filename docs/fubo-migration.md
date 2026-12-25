@@ -46,7 +46,7 @@ app does the same thing with a UUID it keeps in its `DEVICE_PREFS` store.
 | Refresh | `POST /refresh` (refresh token as Bearer); a 401 refreshes once and retries, and a rejected refresh token opens a new session with the stored credentials. The answer carries a new refresh token, so a renewal outlives the request that started it, and the setup that follows a reload, or a stop of Home Assistant, waits for it |
 | Live guide | `GET /epg?startTime&endTime` (RFC3339 UTC) `&limit&ignoreEmpty=true` |
 | Search | `GET /papi/v1/search/content?category=top_results&fuzzy=true&query=` |
-| Detail / replays / episodes | `GET /papi/v1/program-details/{channel\|program\|series}/{id}` (`?tabID=id-tab-watch-now` for a series' episodes) |
+| Detail / replays / episodes | `GET /papi/v1/program-details/{channel\|program\|series}/{id}` (`?tabID=id-tab-watch-now` for a series' episodes, `?tabID=id-tab-see-also` for a channel's replays) |
 | Recordings | `GET /papi/v1/my-stuff/status/recordings` ("Mes vidéos": a card per show linking `my-stuff/folder/seriesId/{id}`, or per recording linking `program-details/program/LIVE_…`), then `GET /papi/v1/my-stuff/folder/seriesId/{id}` for a show's recorded episodes. `/dvr/v2/list` answers 404 since November 2026 |
 | Playback | `GET /vapi/asset/v1?channelId=&type=live` or `?id=&type={vod\|dvr}` |
 
@@ -55,7 +55,8 @@ app does the same thing with a UUID it keeps in its `DEVICE_PREFS` store.
 (`program-details/channel/{id}`, `channel-details/{id}`,
 `program-details/program/{id}`, `program-details/series/{id}`). Poster cards put
 their title in the action's form-encoded `trkOriginElement` param. A channel's
-detail page carries its catch-up in an "En replay sur …" card section.
+detail page carries its catch-up in an "En replay sur …" card section of its
+"À voir aussi" tab, which is not the one it opens on.
 
 ## DRM and casting
 

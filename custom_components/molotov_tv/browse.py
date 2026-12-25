@@ -416,13 +416,16 @@ async def async_fetch_channel_catch_up(
 ) -> tuple[list[BrowseAsset], BrowseAsset | None]:
     """Fetch a channel's replays, and the on-demand copy of what airs on it.
 
-    The channel detail page carries an "En replay sur ..." card section whose
-    cards are catch-up programmes and series, resolved as VOD like episodes. It
-    also names the programme on air and its show, whose on-demand episodes may
-    hold that programme already, to watch from its beginning.
+    The "À voir aussi" tab of the channel detail page carries an "En replay
+    sur ..." card section whose cards are catch-up programmes and series,
+    resolved as VOD like episodes. The page also names the programme on air and
+    its show, whose on-demand episodes may hold that programme already, to watch
+    from its beginning.
     """
     try:
-        data = await api.async_get_program_details(channel_id, kind="channel", tab=None)
+        data = await api.async_get_program_details(
+            channel_id, kind="channel", tab="id-tab-see-also"
+        )
     except MolotovApiError as err:
         _LOGGER.warning("Failed to fetch channel replays for %s: %s", channel_id, err)
         return [], None
