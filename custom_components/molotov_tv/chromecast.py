@@ -576,7 +576,6 @@ def _cast_media_blocking(
             is_live=is_live,
         )
         _LOGGER.debug("Stored active cast for %s", cast_target)
-        _notify_connection_status(cast_target, True)
         # Don't disconnect - keep connection for controls
         cast = None  # Prevent finally from disconnecting
 
