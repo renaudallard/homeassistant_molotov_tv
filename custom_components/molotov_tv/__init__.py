@@ -34,6 +34,7 @@ import importlib
 import logging
 from pathlib import Path
 
+from homeassistant.components import websocket_api
 from homeassistant.components.frontend import async_remove_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.components.panel_custom import async_register_panel
@@ -61,6 +62,7 @@ from .const import (
 )
 from .coordinator import MolotovEpgCoordinator
 from .helpers import async_device_id
+from .pages import ws_page
 from .storage import ResumePositionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -183,6 +185,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.http.async_register_static_paths(
         [StaticPathConfig("/molotov_tv/www", path, cache_headers=True)]
     )
+    websocket_api.async_register_command(hass, ws_page)
 
     # Register sidebar panel once (skip if already registered by another entry)
     if "frontend_panels" not in hass.data or PANEL_URL_PATH not in hass.data.get(

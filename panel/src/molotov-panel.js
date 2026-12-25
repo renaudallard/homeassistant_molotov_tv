@@ -1319,7 +1319,7 @@ class MolotovPanel extends LitElement {
     this._playerError = null;
     this._playerLoading = false;
     this._player = null;
-    this._entityUnsubscribe = null;
+    this._pageWatch = null; // see _watchPage
     this._showPlayOverlay = false;
     // The ad break search of the stream played here (the receiver's, see
     // ad-skip.js), whether it offers to skip the break playback is in, and
@@ -1440,10 +1440,7 @@ class MolotovPanel extends LitElement {
     this._stopCastProgressUpdate();
     document.removeEventListener("fullscreenchange", this._boundOnFullscreenChange);
     document.removeEventListener("click", this._boundOnDocumentClick);
-    if (this._entityUnsubscribe) {
-      this._entityUnsubscribe();
-      this._entityUnsubscribe = null;
-    }
+    this._endPageWatch();
   }
 
   _onDocumentClick(e) {
@@ -1462,6 +1459,8 @@ class MolotovPanel extends LitElement {
         this._hasLoadedChannels = true;
         this._loadChannels();
       }
+      const back = this.hass.connected && changedProperties.get("hass")?.connected === false;
+      if (back && this._pageWatch) this._watchPage();
       this._syncWithEntity();
     }
   }
@@ -1862,6 +1861,7 @@ class MolotovPanel extends LitElement {
     if (this._isLocalPlayback()) {
       this._localPlaybackInitiated = true;
       this._localMinimized = false;
+      this._watchPage();
     } else {
       this._castLoading = true;
     }
@@ -1879,6 +1879,34 @@ class MolotovPanel extends LitElement {
       // The call lasts until the TV has been given what to play, or refuses it.
       if (!local) this._castLoading = false;
     }
+  }
+
+  // A page that is closed or reloaded cannot say that its stream is to be freed:
+  // Home Assistant sees the end of this subscription instead. The panel makes it
+  // again for each playback and each connection: left to the frontend's library,
+  // one that was ended during a cut could come back.
+  _watchPage() {
+    this._endPageWatch();
+    const { connection } = this.hass;
+    this._pageWatch = connection
+      .subscribeMessage(
+        () => {},
+        { type: "molotov_tv/page", session_id: this._sessionId },
+        { resubscribe: false }
+      )
+      .then((end) => {
+        // Its number may be another subscription's on the next connection
+        const { socket } = connection;
+        return () => connection.socket === socket && end();
+      });
+    this._pageWatch.catch((err) => {
+      console.warn("[Molotov Panel] This page is not watched:", err);
+    });
+  }
+
+  _endPageWatch() {
+    this._pageWatch?.then((end) => end()).catch(() => {});
+    this._pageWatch = null;
   }
 
   _parseChannel(browseItem) {

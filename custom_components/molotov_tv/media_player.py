@@ -53,9 +53,10 @@ from homeassistant.components.media_player import (
 from homeassistant.components.zeroconf import async_get_instance
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -168,6 +169,7 @@ from .helpers import (
     split_manual_target,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
+from .pages import SIGNAL_PAGE_LOST, async_has_page
 from .storage import ResumePositionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -445,6 +447,13 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         register_connection_callback(_connection_handler)
         self.async_on_remove(
             self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_on_stop)
+        )
+
+        # What a page plays in its browser ends with the page
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_PAGE_LOST, self._async_stop_local_stream
+            )
         )
 
     async def _async_on_stop(self, _event: Event) -> None:
@@ -1015,10 +1024,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Play media locally by resolving stream URL."""
         # Acquire stream slot before starting playback
         slot_id = self._acquire_stream_slot(session_id)
+        had_page = async_has_page(self.hass, session_id)
 
         try:
             asset_url, title, _is_live = self._build_cast_request(media_id)
             asset_data = await self._api.async_get_asset_stream(asset_url)
+            if had_page and not async_has_page(self.hass, session_id):
+                _LOGGER.debug("Page %s left before its stream was found", slot_id[:8])
+                return
 
             _LOGGER.debug(
                 "Local play asset data (session=%s): %s",
@@ -1073,6 +1086,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if not self._local_streams.get(slot_id):
                 self._release_stream_slot(slot_id)
 
+    @callback
     def _async_stop_local_stream(self, session_id: str | None = None) -> None:
         """Stop local stream(s) without affecting cast sessions."""
         if session_id:

@@ -57,6 +57,9 @@ CAST_RECONNECT_DELAY = 5  # seconds
 
 # Stream limits
 MAX_CONCURRENT_STREAMS = 4  # Molotov account limit
+# How long a page that plays in its browser may be out of reach before its
+# stream is freed
+PAGE_LOST_AFTER = timedelta(minutes=1)
 
 # How far a live channel can be taken back
 LIVE_WINDOW = timedelta(hours=4)
