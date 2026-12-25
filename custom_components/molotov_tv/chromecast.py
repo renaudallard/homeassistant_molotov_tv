@@ -33,7 +33,7 @@ import threading
 import time
 from collections.abc import Callable
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -74,9 +74,9 @@ class CastConnection:
     is_live: bool = False
     # Whether a status has shown what we loaded last, playing.
     named: bool = False
-    listeners: list[Any] = field(default_factory=list)
-    # What passes on each media status whole (see _status_handler), registered
-    # again on a reconnection.
+    # Registered again on a reconnection, as is the next one.
+    status_listener: MediaStatusListener | None = None
+    # What passes on each media status whole (see _status_handler).
     status_handler: Any = None
     # The addresses that this connection has sent.
     sent: frozenset[str | None] = frozenset()
@@ -220,9 +220,7 @@ def set_active_cast(
             to_disconnect.append(old_conn.cast)
             _LOGGER.debug("Evicted oldest cast connection for %s", oldest_host)
 
-        # Preserve existing listeners if updating
         existing = _active_casts.get(host)
-        listeners = existing.listeners if existing else []
         if existing is not None and existing.cast is not cast:
             to_disconnect.append(existing.cast)
 
@@ -236,7 +234,6 @@ def set_active_cast(
             last_custom_data=custom_data,
             last_title=title,
             is_live=is_live,
-            listeners=listeners,
         )
 
     # Disconnect superseded connections after releasing the lock.
@@ -378,20 +375,10 @@ def _attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> bo
                 _disconnect_casts([cast])
                 return False
 
-            # Re-register listeners. Snapshot under the lock because another
-            # thread may append via _cast_register_listener concurrently.
-            with _cast_lock:
-                listeners = list(conn.listeners)
-            for listener in listeners:
-                try:
-                    cast.media_controller.register_status_listener(listener)
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Failed to re-register listener: %s", err)
+            if conn.status_listener is not None:
+                cast.media_controller.register_status_listener(conn.status_listener)
             if conn.status_handler is not None:
-                try:
-                    cast.register_handler(conn.status_handler)
-                except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Failed to re-register the status handler: %s", err)
+                cast.register_handler(conn.status_handler)
 
             # Update connection only if it's still registered, and not back
             # already: another command may be waiting for an answer on it.
@@ -894,16 +881,14 @@ def _cast_register_listener(
         listener = MediaStatusListener(conn, callback)
         if _plays_ours(conn, conn.cast.media_controller.status):
             conn.named = True
+        # Kept first: a reconnection may come in between
+        conn.status_listener = listener
         conn.cast.media_controller.register_status_listener(listener)
-        # Store listener for reconnection
-        with _cast_lock:
-            conn.listeners.append(listener)
         _LOGGER.debug("Registered status listener for %s", host)
         if on_status is not None:
             handler = _status_handler(on_status)
+            conn.status_handler = handler
             conn.cast.register_handler(handler)
-            with _cast_lock:
-                conn.status_handler = handler
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Failed to register listener: %s", err)
 
