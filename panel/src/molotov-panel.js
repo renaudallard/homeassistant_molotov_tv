@@ -89,6 +89,19 @@ function nextEpisodeIndex(episodes, index) {
   return at.findIndex((ep) => Number(ep.season) === Number(now.season) + 1);
 }
 
+// What a progress bar runs over and where playback is in it, in seconds: a
+// programme by the clock for a live stream, or else all of what plays.
+const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0 };
+
+// The bar of a live channel at a time of the day, over the programme that is on
+// then: programs are the [start, end] of those of the channel. One cast from
+// its start begins a few seconds before it, where none may be known.
+function liveBar(at, programs) {
+  const on = (time) => programs.find(([start, end]) => start <= time && time < end);
+  const [start, end] = on(at) || on(at + 60) || [0, 0];
+  return { live: true, start, end, at };
+}
+
 class MolotovPanel extends LitElement {
   static get properties() {
     return {
@@ -105,8 +118,7 @@ class MolotovPanel extends LitElement {
       _playerError: { type: String },
       _playerLoading: { type: Boolean },
       // Player state
-      _currentTime: { type: Number },
-      _duration: { type: Number },
+      _localBar: { type: Object },
       _volume: { type: Number },
       _muted: { type: Boolean },
       _paused: { type: Boolean },
@@ -114,9 +126,6 @@ class MolotovPanel extends LitElement {
       _textTracks: { type: Array },
       _selectedAudioIndex: { type: Number },
       _selectedTextIndex: { type: Number },
-      _isLive: { type: Boolean },
-      _programStart: { type: Number },
-      _programEnd: { type: Number },
       _showAudioMenu: { type: Boolean },
       _showTextMenu: { type: Boolean },
       _expandedChannels: { type: Object },
@@ -141,6 +150,9 @@ class MolotovPanel extends LitElement {
       _castPlaying: { type: Boolean },
       _castTarget: { type: String },
       _castTitle: { type: String },
+      _castTime: { type: Number },
+      _castDuration: { type: Number },
+      _castIsLive: { type: Boolean },
       // Multi-cast state
       _activeCasts: { type: Object },
       _focusedCastHost: { type: String },
@@ -1313,8 +1325,7 @@ class MolotovPanel extends LitElement {
     this._adOffer = false;
     this._castSkipTo = null;
     // Player state
-    this._currentTime = 0;
-    this._duration = 0;
+    this._localBar = EMPTY_BAR;
     this._volume = 0.5;
     this._muted = false;
     this._paused = false;
@@ -1322,11 +1333,8 @@ class MolotovPanel extends LitElement {
     this._textTracks = [];
     this._selectedAudioIndex = -1;
     this._selectedTextIndex = -1;
-    this._isLive = false;
-    this._programStart = null;
-    this._programEnd = null;
-    this._liveDelay = 0;
-    this._liveDelay = 0;
+    // The [start, end] (s) of the programmes of the channel played here
+    this._localPrograms = [];
     this._showAudioMenu = false;
     this._showTextMenu = false;
     this._updateInterval = null;
@@ -1360,6 +1368,9 @@ class MolotovPanel extends LitElement {
     this._activeCasts = {};
     this._focusedCastHost = null;
     this._castProgressInterval = null;
+    this._castTime = 0;
+    this._castDuration = 0;
+    this._castIsLive = false;
     this._castBasePosition = 0;
     this._castPositionUpdatedAt = null;
     // Track if this session initiated local playback
@@ -1727,17 +1738,9 @@ class MolotovPanel extends LitElement {
 
     this._selectedChannel = {
       name: "",
-      currentProgram: {
-        title: recording.title,
-        start: null,
-        end: null,
-      },
+      currentProgram: { title: recording.title },
     };
     this._playerError = null;
-    this._isLive = false;
-    this._programStart = null;
-    this._programEnd = null;
-    this._liveDelay = 0;
 
     this._initPlaybackFlags();
 
@@ -1802,17 +1805,9 @@ class MolotovPanel extends LitElement {
 
     this._selectedChannel = {
       name: "",
-      currentProgram: {
-        title: episode.title || parentTitle,
-        start: null,
-        end: null,
-      },
+      currentProgram: { title: episode.title || parentTitle },
     };
     this._playerError = null;
-    this._isLive = false;
-    this._programStart = null;
-    this._programEnd = null;
-    this._liveDelay = 0;
 
     this._initPlaybackFlags();
 
@@ -2040,17 +2035,9 @@ class MolotovPanel extends LitElement {
 
     this._selectedChannel = {
       name: replay.channelName,
-      currentProgram: {
-        title: replay.title,
-        start: null,
-        end: null,
-      },
+      currentProgram: { title: replay.title },
     };
     this._playerError = null;
-    this._isLive = false;
-    this._programStart = null;
-    this._programEnd = null;
-    this._liveDelay = 0;
 
     this._initPlaybackFlags();
 
@@ -2217,17 +2204,9 @@ class MolotovPanel extends LitElement {
 
     this._selectedChannel = {
       name: "",
-      currentProgram: {
-        title: episode.title || parentTitle,
-        start: null,
-        end: null,
-      },
+      currentProgram: { title: episode.title || parentTitle },
     };
     this._playerError = null;
-    this._isLive = false;
-    this._programStart = null;
-    this._programEnd = null;
-    this._liveDelay = 0;
 
     this._initPlaybackFlags();
 
@@ -2255,6 +2234,7 @@ class MolotovPanel extends LitElement {
     const myStream = localStreams[this._sessionId];
 
     if (myStream && myStream.url && this._localPlaybackInitiated) {
+      this._localPrograms = myStream.programs || [];
       const streamUrl = myStream.url;
       const drm = myStream.drm;
       const selectedTrack = myStream.selected_track;
@@ -2282,18 +2262,6 @@ class MolotovPanel extends LitElement {
         this._localMinimized = false;
         this._playerError = null;
         this._playerLoading = true;
-
-        // Determine if this is live content
-        const channel = this._selectedChannel;
-        if (channel?.currentProgram?.start && channel?.currentProgram?.end) {
-          this._isLive = true;
-          this._programStart = channel.currentProgram.start;
-          this._programEnd = channel.currentProgram.end;
-        } else {
-          this._isLive = true; // Assume live if no program info
-          this._programStart = null;
-          this._programEnd = null;
-        }
 
         // Initialize player after render
         this.updateComplete.then(() => this._initDashPlayer());
@@ -2333,12 +2301,12 @@ class MolotovPanel extends LitElement {
         ? new Date(state.attributes.media_position_updated_at).getTime() / 1000
         : null;
       this._castBasePosition = state.attributes.media_position || 0;
-      this._duration = state.attributes.media_duration || 0;
+      this._castDuration = state.attributes.media_duration || 0;
       this._volume = state.attributes.volume_level ?? 0.5;
       this._muted = state.attributes.is_volume_muted || false;
       this._paused = state.state === "paused";
       this._castTitle = state.attributes.media_title || this._castTitle;
-      this._isLive = state.attributes.is_live || false;
+      this._castIsLive = state.attributes.is_live || false;
     } else if (this._castPlaying) {
       // No active casts but we were casting: the next episode follows one played
       // to its end, not a cast that was stopped or lost. If it started, keep
@@ -2385,13 +2353,6 @@ class MolotovPanel extends LitElement {
 
     this._initPlaybackFlags();
 
-    // Set program times for progress bar (only for local playback)
-    if (this._isLocalPlayback() && channel.currentProgram?.start && channel.currentProgram?.end) {
-      this._programStart = channel.currentProgram.start;
-      this._programEnd = channel.currentProgram.end;
-      this._isLive = true;
-    }
-
     try {
       const mediaContentId = this._buildPlayMediaId(channel.mediaContentId);
       await this.hass.callService("media_player", "play_media", {
@@ -2427,6 +2388,7 @@ class MolotovPanel extends LitElement {
     }
     this._adSkip = null;
     this._adOffer = false;
+    this._localBar = EMPTY_BAR;
 
     if (this._updateInterval) {
       clearInterval(this._updateInterval);
@@ -2611,20 +2573,21 @@ class MolotovPanel extends LitElement {
     }, 1000);
   }
 
+  _readLocalBar() {
+    const player = this._player;
+    if (!player.isDynamic()) {
+      return { live: false, start: 0, end: player.duration(), at: player.time() };
+    }
+    return liveBar(player.timeAsUTC(), this._localPrograms);
+  }
+
   _updateProgress() {
     const video = this.shadowRoot?.querySelector("video");
     if (!video || !this._player) return;
 
-    this._currentTime = video.currentTime;
-    this._duration = video.duration || 0;
+    this._localBar = this._readLocalBar();
     this._paused = video.paused;
     if (this._adSkip) this._adSkip.tick();
-
-    // Track how far behind the live edge we are
-    if (this._isLive && video.seekable && video.seekable.length > 0) {
-      const liveEdge = video.seekable.end(video.seekable.length - 1);
-      this._liveDelay = Math.max(0, (liveEdge - video.currentTime) * 1000);
-    }
 
     this.requestUpdate();
   }
@@ -2652,9 +2615,9 @@ class MolotovPanel extends LitElement {
     if (this._castBasePosition != null && this._castPositionUpdatedAt && !this._paused) {
       const now = Date.now() / 1000;
       const elapsed = Math.max(0, now - this._castPositionUpdatedAt);
-      this._currentTime = this._castBasePosition + elapsed;
+      this._castTime = this._castBasePosition + elapsed;
     } else {
-      this._currentTime = this._castBasePosition || 0;
+      this._castTime = this._castBasePosition || 0;
     }
     this.requestUpdate();
   }
@@ -2779,6 +2742,7 @@ class MolotovPanel extends LitElement {
     }
     this._adSkip = null;
     this._adOffer = false;
+    this._localBar = EMPTY_BAR;
 
     this._audioTracks = [];
     this._textTracks = [];
@@ -2875,43 +2839,26 @@ class MolotovPanel extends LitElement {
     }
   }
 
+  // The player counts from the start of a live stream's window, four hours back.
   _localSeek(delta) {
-    const video = this.shadowRoot.querySelector("video");
-    if (!video) return;
-    if (delta === null) { video.currentTime = 0; return; }
-    const target = video.currentTime + delta;
-    video.currentTime = Math.max(0, Math.min(video.duration || Infinity, target));
+    if (this._player) this._player.seek(Math.max(0, this._player.time() + delta));
   }
 
-  _localSeekBeginning() { this._localSeek(null); }
+  // To a place on the bar.
+  _localSeekTo(place) {
+    if (this._player) this._localSeek(place - this._readLocalBar().at);
+  }
+
+  _localSeekBeginning() {
+    // Not when the programme on air is not known: it would be the window's start
+    if (this._localBar.start || !this._localBar.live) this._localSeekTo(this._localBar.start);
+  }
   _localSkipBack30() { this._localSeek(-30); }
   _localSkipBack10() { this._localSeek(-10); }
   _localSkipForward30() { this._localSeek(30); }
   // To the end of the ad break the search offers to skip.
   _localSkipAd() {
     if (this._adSkip) this._adSkip.skip();
-  }
-
-  _handleProgressClick(e) {
-    const progressBar = e.currentTarget;
-    const rect = progressBar.getBoundingClientRect();
-    const percent = (e.clientX - rect.left) / rect.width;
-
-    if (this._isLive && this._programStart && this._programEnd) {
-      // For live TV, seek within the DVR window
-      const seekable = this._player?.getDVRSeekOffset?.(0);
-      if (seekable !== undefined) {
-        const duration = this._player.duration();
-        const seekTime = percent * duration;
-        this._player.seek(seekTime);
-      }
-    } else if (this._duration) {
-      // For VOD, seek to percentage of duration
-      const video = this.shadowRoot.querySelector("video");
-      if (video) {
-        video.currentTime = percent * this._duration;
-      }
-    }
   }
 
   _handleVolumeChange(e) {
@@ -3028,20 +2975,28 @@ class MolotovPanel extends LitElement {
     return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
   }
 
-  _getProgressPercent() {
-    if (this._isLive && this._programStart && this._programEnd) {
-      // For live TV, show progress based on actual playback position
-      const playbackTime = Date.now() - (this._liveDelay || 0);
-      const programDuration = this._programEnd - this._programStart;
-      if (programDuration <= 0) return 100;
+  _castBar() {
+    if (this._castIsLive) return { ...EMPTY_BAR, live: true };
+    return { live: false, start: 0, end: this._castDuration, at: this._castTime };
+  }
 
-      const elapsed = playbackTime - this._programStart;
-      return Math.min(100, Math.max(0, (elapsed / programDuration) * 100));
-    } else if (this._duration > 0 && isFinite(this._duration)) {
-      // For VOD, show playback progress
-      return (this._currentTime / this._duration) * 100;
-    }
-    return 0;
+  _renderProgress({ live, start, end, at }, seekTo) {
+    const label = (time) =>
+      live ? this._formatClockTime(time * 1000) : this._formatTime(time);
+    const length = end - start;
+    const percent = length > 0 ? Math.min(100, Math.max(0, ((at - start) / length) * 100)) : 0;
+    const onClick = (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (length > 0) seekTo(start + ((e.clientX - rect.left) / rect.width) * length);
+    };
+
+    return html`
+      <span>${label(at)}</span>
+      <div class="progress-bar" @click=${onClick}>
+        <div class="progress-filled" style="width: ${percent}%"></div>
+      </div>
+      <span>${label(end)}</span>
+    `;
   }
 
   render() {
@@ -3295,24 +3250,9 @@ class MolotovPanel extends LitElement {
       name: channel.name,
       thumbnail: channel.thumbnail,
       mediaContentId: programMediaId,
-      currentProgram: {
-        title: program.title,
-        start: program.start,
-        end: program.end,
-      },
+      currentProgram: { title: program.title },
     };
     this._playerError = null;
-
-    // Determine if this is live content
-    const now = Date.now();
-    this._isLive = program.start <= now && program.end > now;
-    if (this._isLive) {
-      this._programStart = program.start;
-      this._programEnd = program.end;
-    } else {
-      this._programStart = null;
-      this._programEnd = null;
-    }
 
     this._initPlaybackFlags();
 
@@ -3596,7 +3536,7 @@ class MolotovPanel extends LitElement {
           <span class="mini-cast-title">${this._castTitle || "Chromecast"}</span>
         </div>
         <div class="mini-cast-controls">
-          ${this._isLive ? html`
+          ${this._castIsLive ? html`
             <span class="mini-live-badge">DIRECT</span>
           ` : ""}
           <button class="icon-btn" @click=${this._toggleCastPlayPause}>
@@ -3611,7 +3551,6 @@ class MolotovPanel extends LitElement {
   }
 
   _renderPlayer() {
-    const progressPercent = this._getProgressPercent();
     const currentAudioLabel =
       this._selectedAudioIndex >= 0 && this._audioTracks[this._selectedAudioIndex]
         ? this._audioTracks[this._selectedAudioIndex].label
@@ -3664,16 +3603,8 @@ class MolotovPanel extends LitElement {
             <!-- Custom controls -->
             <div class="custom-controls ${this._paused ? "" : "autohide"}">
               <div class="progress-container">
-                ${this._isLive && this._programStart
-                  ? html`<span>${this._formatClockTime(Date.now() - (this._liveDelay || 0))}</span>`
-                  : html`<span>${this._formatTime(this._currentTime)}</span>`}
-                <div class="progress-bar" @click=${this._handleProgressClick}>
-                  <div class="progress-filled" style="width: ${progressPercent}%"></div>
-                </div>
-                ${this._isLive && this._programEnd
-                  ? html`<span>${this._formatClockTime(this._programEnd)}</span>`
-                  : html`<span>${this._formatTime(this._duration)}</span>`}
-                ${this._isLive ? html`<span class="live-badge">LIVE</span>` : ""}
+                ${this._renderProgress(this._localBar, (place) => this._localSeekTo(place))}
+                ${this._localBar.live ? html`<span class="live-badge">LIVE</span>` : ""}
               </div>
 
               <div class="controls-row">
@@ -3798,7 +3729,7 @@ class MolotovPanel extends LitElement {
 
         <div class="player-info">
           <div class="now-playing-title">
-            ${this._selectedChannel?.name || "En direct"}
+            ${this._selectedChannel?.name || (this._localBar.live ? "En direct" : "")}
           </div>
           <div class="now-playing-program">
             ${this._streamData?.title || this._selectedChannel?.currentProgram?.title || ""}
@@ -3809,8 +3740,6 @@ class MolotovPanel extends LitElement {
   }
 
   _renderCastPlayer() {
-    const progressPercent = this._getProgressPercent();
-
     return html`
       <div class="player-view">
         <div class="player-header">
@@ -3840,15 +3769,7 @@ class MolotovPanel extends LitElement {
             <!-- Cast controls -->
             <div class="custom-controls">
               <div class="progress-container">
-                ${this._isLive && this._programStart
-                  ? html`<span>${this._formatClockTime(Date.now() - (this._liveDelay || 0))}</span>`
-                  : html`<span>${this._formatTime(this._currentTime)}</span>`}
-                <div class="progress-bar" @click=${this._handleCastSeek}>
-                  <div class="progress-filled" style="width: ${progressPercent}%"></div>
-                </div>
-                ${this._isLive && this._programEnd
-                  ? html`<span>${this._formatClockTime(this._programEnd)}</span>`
-                  : html`<span>${this._formatTime(this._duration)}</span>`}
+                ${this._renderProgress(this._castBar(), (place) => this._castSeek(place))}
               </div>
 
               <div class="controls-row">
@@ -4053,7 +3974,7 @@ class MolotovPanel extends LitElement {
   }
 
   _setCastPosition(position) {
-    this._currentTime = position;
+    this._castTime = position;
     this._castBasePosition = position;
     this._castPositionUpdatedAt = Date.now() / 1000;
   }
@@ -4078,36 +3999,16 @@ class MolotovPanel extends LitElement {
   }
 
   async _castSkipBack30() {
-    await this._castSeek(Math.max(0, this._currentTime - 30));
+    await this._castSeek(Math.max(0, this._castTime - 30));
   }
 
   async _castSkipBack10() {
-    await this._castSeek(Math.max(0, this._currentTime - 10));
+    await this._castSeek(Math.max(0, this._castTime - 10));
   }
 
   // To where the receiver offers to skip the ad break, as its pill on the TV does.
   async _castSkipAd() {
     if (this._castSkipTo !== null) await this._castSeek(this._castSkipTo);
-  }
-
-  async _handleCastSeek(e) {
-    const entityId = this._getEntityId();
-    if (!entityId || !this._duration) return;
-
-    const progressBar = e.currentTarget;
-    const rect = progressBar.getBoundingClientRect();
-    const percent = (e.clientX - rect.left) / rect.width;
-    const position = percent * this._duration;
-
-    try {
-      await this.hass.callService("media_player", "media_seek", {
-        entity_id: entityId,
-        seek_position: position,
-      });
-      this._setCastPosition(position);
-    } catch (err) {
-      console.error("[Molotov Panel] Seek failed:", err);
-    }
   }
 
   async _handleCastVolumeChange(e) {

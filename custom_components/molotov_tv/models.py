@@ -56,6 +56,8 @@ class EpgChannel:
     display_number: int | None = None
     poster: str | None = None
     programs: list[EpgProgram] = field(default_factory=list)
+    # The start and end (s) of the last ones that are over (see keep_aired).
+    aired: list[list[int]] = field(default_factory=list)
 
 
 @dataclass(slots=True)

@@ -149,6 +149,7 @@ from .helpers import (
     find_channel,
     find_current_program,
     find_program,
+    guide_times,
     parse_fubo_epg,
     parse_manual_targets,
     parse_papi_search,
@@ -254,6 +255,8 @@ async def async_setup_entry(
 # Where a local stream's entry keeps what the panel needs for its ad break
 # search (see _break_custom_data).
 LOCAL_BREAK_SEARCH = "_break_search"
+# And what plays, for the times of its channel's programmes (see guide_times).
+LOCAL_MEDIA_ID = "_media_id"
 
 # How long a record button offered in the browser stays playable.
 RECORD_ACTION_TTL = timedelta(minutes=30)
@@ -670,6 +673,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 local_streams[session_id] = {
                     **self._extract_stream_attrs(asset_data),
                     **asset_data.get(LOCAL_BREAK_SEARCH, {}),
+                    "programs": guide_times(
+                        self.coordinator.data, asset_data.get(LOCAL_MEDIA_ID)
+                    ),
                 }
             attrs["local_streams"] = local_streams
 
@@ -997,6 +1003,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             self._local_streams[slot_id] = {
                 **asset_data,
                 LOCAL_BREAK_SEARCH: self._break_custom_data(asset_url, asset_data),
+                LOCAL_MEDIA_ID: media_id,
             }
 
             # Only change entity state if no cast is active

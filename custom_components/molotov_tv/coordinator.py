@@ -36,7 +36,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import MolotovApi, MolotovApiError, MolotovAuthError
 from .const import DEFAULT_SCAN_INTERVAL
-from .helpers import parse_fubo_epg
+from .helpers import keep_aired, parse_fubo_epg
 from .models import EpgData
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,6 +64,7 @@ class MolotovEpgCoordinator(DataUpdateCoordinator[EpgData]):
             raise UpdateFailed(f"Error fetching Molotov EPG: {err}") from err
 
         data = parse_fubo_epg(raw)
+        keep_aired(data, self.data)
         _LOGGER.debug(
             "EPG: %d channels, %d with programmes",
             len(data.channels),

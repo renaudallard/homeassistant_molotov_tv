@@ -58,6 +58,9 @@ CAST_RECONNECT_DELAY = 5  # seconds
 # Stream limits
 MAX_CONCURRENT_STREAMS = 4  # Molotov account limit
 
+# How far a live channel can be taken back
+LIVE_WINDOW = timedelta(hours=4)
+
 # Resume position storage
 RESUME_STORAGE_VERSION = 1
 RESUME_MIN_POSITION = 60  # Don't save if watched less than 60 seconds
