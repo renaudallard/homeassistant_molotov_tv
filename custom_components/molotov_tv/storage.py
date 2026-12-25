@@ -43,8 +43,15 @@ from .const import (
     RESUME_MIN_POSITION,
     RESUME_STORAGE_VERSION,
 )
+from .helpers import decode_asset_payload_from_media_id
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _what_plays(content_id: str) -> str:
+    """The programme behind a media id: each place it is listed in gives it another."""
+    payload = decode_asset_payload_from_media_id(content_id) or {}
+    return payload.get("url") or content_id
 
 
 class ResumePositionStore:
@@ -62,10 +69,14 @@ class ResumePositionStore:
     async def async_load(self) -> None:
         """Load stored positions from disk."""
         data = await self._store.async_load()
-        if data and isinstance(data, dict):
-            self._data = data.get("positions", {})
-        else:
-            self._data = {}
+        positions = data.get("positions", {}) if isinstance(data, dict) else {}
+        # Until December 2026 they were kept by media id: the last one saved counts
+        self._data = {
+            _what_plays(content_id): position
+            for content_id, position in sorted(
+                positions.items(), key=lambda item: item[1].get("saved_at") or ""
+            )
+        }
         self._loaded = True
         _LOGGER.debug("Loaded %d resume positions", len(self._data))
 
@@ -93,6 +104,7 @@ class ResumePositionStore:
         """
         if not content_id:
             return
+        content_id = _what_plays(content_id)
 
         # Don't save if position is too early
         if position < RESUME_MIN_POSITION:
@@ -141,6 +153,7 @@ class ResumePositionStore:
         """
         if not content_id:
             return None
+        content_id = _what_plays(content_id)
 
         data = self._data.get(content_id)
         if not data:
@@ -162,6 +175,7 @@ class ResumePositionStore:
 
     async def async_clear_position(self, content_id: str) -> None:
         """Clear saved position for content."""
+        content_id = _what_plays(content_id)
         if content_id in self._data:
             del self._data[content_id]
             await self._async_save()
