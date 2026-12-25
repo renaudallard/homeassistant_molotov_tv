@@ -1868,15 +1868,20 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
     def _make_cast_status_handler(self, host: str):
         """Create a per-host status callback (called from pychromecast thread)."""
 
-        def handler(status: Any) -> None:
+        def handler(status: Any, replaced: bool) -> None:
             self.hass.loop.call_soon_threadsafe(
-                self._on_cast_status_for_host, host, status
+                self._on_cast_status_for_host, host, status, replaced
             )
 
         return handler
 
-    def _on_cast_status_for_host(self, host: str, status: Any) -> None:
-        """Handle cast status updates for a specific host."""
+    def _on_cast_status_for_host(
+        self, host: str, status: Any, replaced: bool = False
+    ) -> None:
+        """Handle cast status updates for a specific host.
+
+        [replaced] when it is of something that another device has cast there.
+        """
         if self._removed or not status:
             return
 
@@ -1887,6 +1892,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # A lost or closed channel gives an empty status, at position 0.
         player_state = getattr(status, "player_state", None)
         if player_state == "UNKNOWN":
+            return
+
+        if replaced:
+            if player_state != "IDLE":
+                # Begun while the link was lost, and ours was over then
+                session.connected = False
+            self.hass.async_create_task(
+                self._async_end_session(session, "Replaced by another device")
+            )
             return
 
         # Update media position and duration

@@ -142,10 +142,14 @@ class MediaStatusListener:
 
     Those of what our last load replaces are left out. They come until the device
     has taken the load: its last one names ours already, as interrupted. Our
-    receiver plays the address it was sent, so that tells them apart.
+    receiver plays the address it was sent, so that tells them apart. Once ours
+    has played, another address was cast by another device, which the callback is
+    told.
     """
 
-    def __init__(self, conn: CastConnection, callback: Callable[[Any], None]) -> None:
+    def __init__(
+        self, conn: CastConnection, callback: Callable[[Any, bool], None]
+    ) -> None:
         """Initialize with callback function."""
         self._conn = conn
         self._callback = callback
@@ -167,7 +171,7 @@ class MediaStatusListener:
                 # Kept by pychromecast, for the statuses that give none
                 status.duration = None
                 return
-            self._callback(copy(status))
+            self._callback(copy(status), not ours)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Media status callback error: %s", err)
 
