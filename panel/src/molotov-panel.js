@@ -1833,8 +1833,9 @@ class MolotovPanel extends LitElement {
     if (parts.length >= 2) {
       return `cast:${parts[1]}:${baseMediaId}`;
     }
-    // Fallback to local
-    return `play_local:${baseMediaId}`;
+    // None chosen, as on a phone that found none: Home Assistant takes the only
+    // one it finds, or says that none is chosen
+    return baseMediaId;
   }
 
   _isLocalPlayback() {

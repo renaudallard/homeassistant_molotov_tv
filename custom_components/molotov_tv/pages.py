@@ -69,7 +69,7 @@ def _async_pages(hass: HomeAssistant) -> dict[str, _Page]:
 
 
 @callback
-def async_has_page(hass: HomeAssistant, session_id: str | None) -> bool:
+def async_has_page(hass: HomeAssistant, session_id: str) -> bool:
     """Whether this page is there, or left a moment ago."""
     return session_id in _async_pages(hass)
 

@@ -342,8 +342,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._active_cast_target: str | None = None  # Focused cast
         # Per-session local streams (session_id → asset_data)
         self._local_streams: dict[str, dict[str, Any]] = {}
-        # Legacy single stream ID for cast-initiated slots
-        self._stream_id: str | None = None
         # Held by host while a cast starts or stops: the next waits its turn.
         self._cast_turns: dict[str, asyncio.Lock] = {}
         # Set once the entity is being removed so late cast-thread callbacks
@@ -378,16 +376,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             entry_data["active_streams"] = streams
         return streams
 
-    def _acquire_stream_slot(self, session_id: str | None = None) -> str:
+    def _acquire_stream_slot(self, slot_id: str) -> str:
         """Acquire a stream slot. Raises if limit reached."""
         active_streams = self._get_active_streams()
 
-        # If a session_id is provided, release its existing slot first
-        if session_id and session_id in active_streams:
-            active_streams.discard(session_id)
-        # Legacy: release single stream_id slot
-        elif not session_id and self._stream_id and self._stream_id in active_streams:
-            active_streams.discard(self._stream_id)
+        # A page that plays something already goes on to something else
+        active_streams.discard(slot_id)
 
         if len(active_streams) >= MAX_CONCURRENT_STREAMS:
             raise HomeAssistantError(
@@ -395,10 +389,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 "Arrêtez un autre flux avant d'en démarrer un nouveau."
             )
 
-        slot_id = session_id or str(uuid.uuid4())
         active_streams.add(slot_id)
-        if not session_id:
-            self._stream_id = slot_id
         _LOGGER.debug(
             "Acquired stream slot %s (%d/%d active)",
             slot_id[:8],
@@ -407,12 +398,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         )
         return slot_id
 
-    def _release_stream_slot(self, session_id: str | None = None) -> None:
-        """Release a stream slot by session_id or the legacy single slot."""
-        slot_id = session_id or self._stream_id
-        if not slot_id:
-            return
-
+    def _release_stream_slot(self, slot_id: str) -> None:
+        """Release a stream slot."""
         active_streams = self._get_active_streams()
         active_streams.discard(slot_id)
         _LOGGER.debug(
@@ -421,8 +408,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             len(active_streams),
             MAX_CONCURRENT_STREAMS,
         )
-        if slot_id == self._stream_id:
-            self._stream_id = None
 
     @property
     def device_info(self):
@@ -864,24 +849,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return
 
         if media_id.startswith("play_local:"):
-            rest = media_id.split(":", 1)[1]
-            # Format: play_local:SESSION_ID:media_id or play_local:media_id
-            parts = rest.split(":", 1)
-            if len(parts) == 2 and not parts[0].startswith(
-                (
-                    MEDIA_PROGRAM_PREFIX,
-                    MEDIA_LIVE_PREFIX,
-                    MEDIA_REPLAY_PREFIX,
-                    MEDIA_RECORDING_PREFIX,
-                    MEDIA_EPISODE_PREFIX,
-                    MEDIA_SEARCH_RESULT_PREFIX,
-                    MEDIA_CHANNEL_PREFIX,
-                )
-            ):
-                session_id, actual_media_id = parts
-                await self._async_play_local(actual_media_id, session_id)
-            else:
-                await self._async_play_local(rest)
+            # Format: play_local:SESSION_ID:media_id, the session of the panel's
+            # page that plays it
+            session_id, _, local_media_id = media_id.split(":", 1)[1].partition(":")
+            await self._async_play_local(local_media_id, session_id)
             return
 
         if media_id.startswith("stop_local"):
@@ -910,11 +881,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             targets = [session.host]
         else:
             targets = await self._async_get_cast_targets()
-        if len(targets) == 1:
-            await self._async_cast_or_switch(media_id, targets[0])
-            return
-
-        await self._async_play_local(media_id)
+        if len(targets) != 1:
+            raise HomeAssistantError("Aucun Chromecast choisi")
+        await self._async_cast_or_switch(media_id, targets[0])
 
     async def _async_in_turn(
         self, host: str, work: Callable[[], Awaitable[None]]
@@ -1019,33 +988,30 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         return False
 
-    async def _async_play_local(
-        self, media_id: str, session_id: str | None = None
-    ) -> None:
-        """Play media locally by resolving stream URL."""
+    async def _async_play_local(self, media_id: str, session_id: str) -> None:
+        """Play media in the panel's page of [session_id] by resolving stream URL."""
         # Acquire stream slot before starting playback
-        slot_id = self._acquire_stream_slot(session_id)
+        self._acquire_stream_slot(session_id)
         had_page = async_has_page(self.hass, session_id)
 
         try:
             asset_url, title, _is_live = self._build_cast_request(media_id)
             asset_data = await self._api.async_get_asset_stream(asset_url)
             if had_page and not async_has_page(self.hass, session_id):
-                _LOGGER.debug("Page %s left before its stream was found", slot_id[:8])
+                _LOGGER.debug(
+                    "Page %s left before its stream was found", session_id[:8]
+                )
                 return
 
             _LOGGER.debug(
                 "Local play asset data (session=%s): %s",
-                session_id and session_id[:8],
+                session_id[:8],
                 json.dumps(asset_data, default=str),
             )
 
-            # Store under the actual slot id so the slot can be released on
-            # stop (legacy no-session plays use the generated slot id, not a
-            # placeholder key that would make the release a no-op).
             # With what the panel needs to look for the ad breaks, as the custom
             # receiver does.
-            self._local_streams[slot_id] = {
+            self._local_streams[session_id] = {
                 **asset_data,
                 LOCAL_BREAK_SEARCH: self._break_custom_data(asset_url, asset_data),
                 LOCAL_MEDIA_ID: media_id,
@@ -1069,7 +1035,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             self.async_write_ha_state()
             _LOGGER.info(
                 "Molotov playing locally (session=%s): %s",
-                session_id and session_id[:8],
+                session_id[:8],
                 title,
             )
 
@@ -1084,8 +1050,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             message = err.user_message or str(err)
             raise HomeAssistantError(f"Échec de lecture: {message}") from err
         finally:
-            if not self._local_streams.get(slot_id):
-                self._release_stream_slot(slot_id)
+            if not self._local_streams.get(session_id):
+                self._release_stream_slot(session_id)
 
     @callback
     def _async_stop_local_stream(self, session_id: str | None = None) -> None:
