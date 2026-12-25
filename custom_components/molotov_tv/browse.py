@@ -147,11 +147,12 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
     if asset.episode_title:
         display_title = f"{asset.title} - {asset.episode_title}"
 
-    if asset.is_locked:
-        # Reserved for the paid Molotov Extra add-on: show it but make it a
-        # dead node so it can be neither played nor browsed into.
+    if asset.is_locked or asset.asset_type == "airing":
+        # Reserved for the paid Molotov Extra add-on, or not broadcast yet: show
+        # it but make it a dead node so it can be neither played nor browsed
+        # into.
         return BrowseMedia(
-            title=f"🔒 {display_title}",
+            title=f"{'🔒' if asset.is_locked else '🕒'} {display_title}",
             media_class=MediaClass.VIDEO,
             media_content_id=MEDIA_ROOT,
             media_content_type="directory",

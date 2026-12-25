@@ -424,6 +424,13 @@ def _papi_action_url(component: dict[str, Any]) -> str | None:
     return first
 
 
+def _papi_tags(component: dict[str, Any]) -> list[str]:
+    """The labels on the picture of a card or row: "REC", "DIRECT", "Dim. 22h35"."""
+    tags = component.get("tags") or _as_dict(component.get("body")).get("tags")
+    labels = (_as_dict(tag).get("label") for tag in tags or [])
+    return [label for label in labels if isinstance(label, str)]
+
+
 def _trk_title(url: str | None) -> str | None:
     # Poster cards carry no title field; their display name rides in the
     # action url's trkOriginElement tracking parameter.
@@ -503,7 +510,7 @@ def parse_papi_card(component: Any, api: MolotovApi) -> BrowseAsset | None:
     if program_id:
         # A program-details/program/{id} is a single playable item (movie or
         # episode), not a container; episode_id marks it as a playable leaf.
-        return BrowseAsset(
+        asset = BrowseAsset(
             title=label or program_id,
             asset_url=api.build_asset_url("program", program_id),
             asset_type="vod",
@@ -513,11 +520,27 @@ def parse_papi_card(component: Any, api: MolotovApi) -> BrowseAsset | None:
             thumbnail=image,
             is_locked=is_locked,
         )
+        if program_id.startswith("LIVE_"):
+            # An airing, which the service refuses as a replay. The user's
+            # recording of it plays from the DVR; any other is on air or to
+            # come, when its tag says, and has nothing to play.
+            tags = _papi_tags(component)
+            if "REC" in tags:
+                asset.asset_url = api.build_asset_url("recording", program_id)
+            else:
+                asset.asset_type = "airing"
+                asset.asset_url = ""
+                asset.episode_title = " ".join(tags) or subtitle
+        return asset
     return None
 
 
 def parse_papi_episodes(data: Any, api: MolotovApi) -> list[BrowseAsset]:
-    """Parse a series' watch-now tab (list-item-wide) into playable episodes."""
+    """Parse a series' watch-now tab (list-item-wide) into playable episodes.
+
+    Those the user recorded are listed there with the replays. An episode on
+    air now is as well: it is left out, being watched on its channel.
+    """
     episodes: list[BrowseAsset] = []
     content = data.get("content") if isinstance(data, dict) else None
     sections = content.get("sections") if isinstance(content, dict) else None
@@ -530,7 +553,7 @@ def parse_papi_episodes(data: Any, api: MolotovApi) -> list[BrowseAsset]:
             continue
         for component in section.get("components") or []:
             asset = parse_papi_card(component, api)
-            if asset is not None and asset.program_id:
+            if asset is not None and asset.program_id and asset.asset_url:
                 asset.asset_type = "episode"
                 episodes.append(asset)
     return episodes
@@ -578,8 +601,8 @@ def parse_papi_on_air(data: Any) -> tuple[str, str] | None:
 def find_on_demand_copy(episodes: list[BrowseAsset], name: str) -> BrowseAsset | None:
     """Return the on-demand episode of a show that goes by [name], if any.
 
-    A show's episodes list the airing on now as well, under the same name: an
-    airing (an id in LIVE_) is no copy of itself.
+    A show's episodes list those recorded as well: a recording (an id in LIVE_)
+    may be of the airing on now, which is no copy of itself.
     """
     for episode in episodes:
         program_id = episode.program_id or ""

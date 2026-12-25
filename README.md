@@ -21,6 +21,7 @@ Intégration personnalisée non officielle qui apporte **Molotov TV** dans le na
 *   **⏪ Replay & VOD :** Accédez à la télévision de rattrapage (Catch-up TV) et au contenu de vidéo à la demande associés à vos chaînes. Quand le programme en cours sur une chaîne est aussi disponible à la demande, la chaîne propose en tête « ⏮ Replay depuis le début », qui le lit depuis sa première minute, même s'il avait été commencé.
 *   **📼 Enregistrements :** Visualisez et lisez vos enregistrements dans le cloud, rangés par émission comme dans « Mes vidéos », et programmez l'enregistrement d'un programme du guide depuis le navigateur, l'épisode ou toute la série, et arrêtez celui d'une série, avec les mêmes choix que l'application Molotov (« Enregistrer l'épisode », « Enregistrer la série », « Arrêter d'enregistrer la série » ; nécessite un quota DVR).
 *   **🔒 Contenu réservé :** Les chaînes et programmes réservés à l'option payante « Molotov Extra » apparaissent grisés et non lisibles.
+*   **🕒 À venir :** Un programme trouvé par la recherche qui n'a pas encore été diffusé apparaît avec son jour et son heure, sans pouvoir être lu.
 *   **🔍 Recherche avancée :**
     *   **Entité Texte :** Tapez votre recherche directement depuis le tableau de bord.
     *   **Clavier virtuel :** Naviguez et recherchez directement dans le navigateur de médias.
