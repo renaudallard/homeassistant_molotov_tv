@@ -160,7 +160,7 @@ L'intégration surveille automatiquement la connexion avec vos Chromecasts penda
 Pendant la lecture sur Chromecast, vous pouvez changer de chaîne ou de programme instantanément :
 *   **Pas de reconnexion :** Le changement réutilise la connexion existante.
 *   **Détection automatique :** Si vous êtes déjà en train de caster, le système utilise automatiquement le changement rapide.
-*   **Fallback :** En cas d'échec du changement rapide, une reconnexion complète est effectuée.
+*   **Fallback :** En cas d'échec du changement rapide, ou si une autre application a pris le téléviseur entre-temps, une reconnexion complète est effectuée.
 
 ### Reprise de lecture (Continue Watching)
 L'intégration mémorise automatiquement votre position pour le contenu VOD (replay, enregistrements) :

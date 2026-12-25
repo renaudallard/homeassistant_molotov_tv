@@ -690,6 +690,11 @@ def _cast_switch_media_blocking(
     if not conn or not is_cast_connected(host):
         _LOGGER.debug("No active connection for %s, cannot quick switch", host)
         return False
+    # None just after a reconnection, until the device says what it runs
+    receiver = conn.cast.socket_client.receiver_controller.status
+    if receiver is None or receiver.app_id != conn.app_id:
+        _LOGGER.debug("Our app no longer runs on %s, cannot quick switch", host)
+        return False
     playing = conn.last_asset_url
 
     try:
