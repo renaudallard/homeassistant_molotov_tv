@@ -493,6 +493,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         _LOGGER.debug("Ending session for %s: %s", host, reason)
         await self._async_stop_health_monitor_for(session)
         position = session.position_reached()
+        # A switch that has begun on it must not save it again
+        session.position = None
 
         # Removed before the position is written: a new cast may come meanwhile
         del self._cast_sessions[host]
@@ -984,6 +986,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self.async_write_ha_state()
                 _LOGGER.info("Quick switched to: %s", title)
                 return True
+            session.position = None  # Saved already
 
         # Whatever failed, the caller falls back to a full cast.
         except Exception as err:  # noqa: BLE001
@@ -1887,15 +1890,20 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return
 
         # Update media position and duration
-        current_time = getattr(status, "current_time", None)
-        duration = getattr(status, "duration", None)
+        if player_state == "IDLE":
+            # It may give 0. What played may still have to be resumed from there.
+            session.position = session.position_reached()
+            session.position_updated_at = None
+        else:
+            current_time = getattr(status, "current_time", None)
+            duration = getattr(status, "duration", None)
 
-        if current_time is not None:
-            session.position = float(current_time)
-            session.position_updated_at = dt_util.utcnow()
+            if current_time is not None:
+                session.position = float(current_time)
+                session.position_updated_at = dt_util.utcnow()
 
-        if duration is not None and duration > 0:
-            session.duration = float(duration)
+            if duration is not None and duration > 0:
+                session.duration = float(duration)
 
         # Update player state from cast status
         session.buffering = player_state == "BUFFERING"
@@ -1906,9 +1914,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         elif player_state == "IDLE":
             was_idle = session.player_state == MediaPlayerState.IDLE
             session.player_state = MediaPlayerState.IDLE
-            session.position = None
-            session.duration = None
-            session.position_updated_at = None
             # Reclaim the stream slot when playback finishes or is stopped on
             # the device; the health monitor only reaps on app takeover or a
             # lost connection, so a completed item would otherwise keep its
