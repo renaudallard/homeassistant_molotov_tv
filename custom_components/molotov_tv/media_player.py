@@ -75,6 +75,7 @@ from .browse import (
     build_search_input_browse,
     build_search_results_browse,
     episode_browse_child,
+    note_browse_child,
 )
 from .cast_control import (
     async_cast_mute,
@@ -1430,14 +1431,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         )
         if not children:
             children.append(
-                BrowseMedia(
-                    title="Aucun programme disponible pour ce soir",
-                    media_class=MediaClass.DIRECTORY,
-                    media_content_id=MEDIA_ROOT,
-                    media_content_type="directory",
-                    can_play=False,
-                    can_expand=False,
-                )
+                note_browse_child("Aucun programme disponible pour ce soir")
             )
 
         return BrowseMedia(
@@ -1541,14 +1535,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 can_play=False,
                 can_expand=True,
                 children=[
-                    BrowseMedia(
-                        title=f"Échec de la recherche: {err}",
-                        media_class=MediaClass.DIRECTORY,
-                        media_content_id=MEDIA_SEARCH,
-                        media_content_type="directory",
-                        can_play=False,
-                        can_expand=False,
-                    )
+                    note_browse_child(f"Échec de la recherche: {err}", MEDIA_SEARCH)
                 ],
             )
 
@@ -1713,21 +1700,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 thumbnail = payload.get("thumb")
 
         targets = await self._async_get_cast_targets()
-        if not targets:
-            targets = []
-
         children: list[BrowseMedia] = []
-
-        children.append(
-            BrowseMedia(
-                title="Lire sur cet appareil",
-                media_class=MediaClass.VIDEO,
-                media_content_id=f"play_local:{base_media_id}",
-                media_content_type="video",
-                can_play=True,
-                can_expand=False,
-            )
-        )
 
         record_actions = (
             await self._async_record_actions(record_asset_id) if record_asset_id else []
@@ -1773,6 +1746,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     can_expand=False,
                 )
             )
+        if not targets:
+            children.append(note_browse_child("Aucun Chromecast trouvé"))
 
         return BrowseMedia(
             title=title,

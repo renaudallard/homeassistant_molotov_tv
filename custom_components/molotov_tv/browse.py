@@ -226,6 +226,18 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
     )
 
 
+def note_browse_child(title: str, content_id: str = MEDIA_ROOT) -> BrowseMedia:
+    """Build a line that only tells something, such as that a list is empty."""
+    return BrowseMedia(
+        title=title,
+        media_class=MediaClass.DIRECTORY,
+        media_content_id=content_id,
+        media_content_type="directory",
+        can_play=False,
+        can_expand=False,
+    )
+
+
 def build_assets_browse(
     title: str,
     content_id: str,
@@ -239,16 +251,7 @@ def build_assets_browse(
     ]
 
     if not children:
-        children.append(
-            BrowseMedia(
-                title=empty or f"Aucun {title.lower()} disponible",
-                media_class=MediaClass.DIRECTORY,
-                media_content_id=MEDIA_ROOT,
-                media_content_type="directory",
-                can_play=False,
-                can_expand=False,
-            )
-        )
+        children.append(note_browse_child(empty or f"Aucun {title.lower()} disponible"))
 
     return BrowseMedia(
         title=title,
@@ -283,16 +286,7 @@ def build_search_results_browse(
         children.append(asset_browse_child(asset, MEDIA_SEARCH_RESULT_PREFIX))
 
     if not children:
-        children.append(
-            BrowseMedia(
-                title="Aucun résultat trouvé",
-                media_class=MediaClass.DIRECTORY,
-                media_content_id=MEDIA_SEARCH,
-                media_content_type="directory",
-                can_play=False,
-                can_expand=False,
-            )
-        )
+        children.append(note_browse_child("Aucun résultat trouvé", MEDIA_SEARCH))
 
     browse = BrowseMedia(
         title=title,
@@ -552,16 +546,7 @@ async def async_fetch_program_episodes(
         _LOGGER.warning("Failed to fetch series episodes: %s", err)
 
     if not children:
-        children.append(
-            BrowseMedia(
-                title="Aucun épisode disponible",
-                media_class=MediaClass.DIRECTORY,
-                media_content_id=MEDIA_ROOT,
-                media_content_type="directory",
-                can_play=False,
-                can_expand=False,
-            )
-        )
+        children.append(note_browse_child("Aucun épisode disponible"))
 
     display_title = title or "Épisodes"
     return BrowseMedia(
