@@ -71,9 +71,9 @@ class CastConnection:
     last_title: str | None = None
     is_live: bool = False
     listeners: list[Any] = field(default_factory=list)
-    # What passes on the custom receiver's ad break report (see
-    # _ad_skip_handler), registered again on a reconnection.
-    ad_skip_handler: Any = None
+    # What passes on each media status whole (see _status_handler), registered
+    # again on a reconnection.
+    status_handler: Any = None
 
 
 # Store active cast connections for control: host -> CastConnection
@@ -90,22 +90,19 @@ class MolotovCastError(Exception):
     """Raised when Chromecast casting fails."""
 
 
-# The Cast media namespace, whose statuses the custom receiver puts its ad
-# break report in.
 MEDIA_NAMESPACE = "urn:x-cast:com.google.cast.media"
 
 
-def _ad_skip_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
-    """Return a handler of the media messages passing on the ad break report.
+def _status_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
+    """Return a handler of the media messages passing on each status whole.
 
-    The custom receiver says in its media status's own customData (ad_skip)
-    whether it offers to skip an ad break, and where to (skip_to, media time).
-    pychromecast's media controller keeps only the media's customData, so the
-    statuses are read here as well, beside it.
+    pychromecast's media controller does not keep what our receiver adds to its
+    status, nor the live window (see cast_status.py), so the statuses are read
+    here as well, beside it.
     """
     from pychromecast.controllers import BaseController
 
-    class AdSkipHandler(BaseController):
+    class StatusHandler(BaseController):
         def __init__(self) -> None:
             super().__init__(MEDIA_NAMESPACE)
 
@@ -113,14 +110,12 @@ def _ad_skip_handler(callback: Callable[[dict[str, Any]], None]) -> Any:
             if data.get("type") != "MEDIA_STATUS":
                 return False
             for entry in data.get("status") or []:
-                custom = entry.get("customData") if isinstance(entry, dict) else None
-                report = custom.get("ad_skip") if isinstance(custom, dict) else None
-                if isinstance(report, dict):
+                if isinstance(entry, dict):
                     # pychromecast logs what a handler raises.
-                    callback(report)
+                    callback(entry)
             return True
 
-    return AdSkipHandler()
+    return StatusHandler()
 
 
 class MediaStatusListener:
@@ -359,11 +354,11 @@ def _attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> bo
                     cast.media_controller.register_status_listener(listener)
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Failed to re-register listener: %s", err)
-            if conn.ad_skip_handler is not None:
+            if conn.status_handler is not None:
                 try:
-                    cast.register_handler(conn.ad_skip_handler)
+                    cast.register_handler(conn.status_handler)
                 except Exception as err:  # noqa: BLE001
-                    _LOGGER.debug("Failed to re-register the ad break handler: %s", err)
+                    _LOGGER.debug("Failed to re-register the status handler: %s", err)
 
             # Update connection only if it's still registered
             old_cast = None
@@ -827,11 +822,11 @@ async def async_cast_register_listener(
     hass: HomeAssistant,
     host: str,
     callback: Any,
-    on_ad_skip: Callable[[dict[str, Any]], None] | None = None,
+    on_status: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
-    """Register a status listener for the active cast, and an ad break one."""
+    """Register a status listener for the active cast, and one for whole statuses."""
     await hass.async_add_executor_job(
-        _cast_register_listener, host, callback, on_ad_skip
+        _cast_register_listener, host, callback, on_status
     )
 
 
@@ -845,7 +840,7 @@ async def async_cast_select_track(
 def _cast_register_listener(
     host: str,
     callback: Any,
-    on_ad_skip: Callable[[dict[str, Any]], None] | None = None,
+    on_status: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     conn = get_cast_connection(host)
     if not conn:
@@ -862,11 +857,11 @@ def _cast_register_listener(
             if listener not in conn.listeners:
                 conn.listeners.append(listener)
         _LOGGER.debug("Registered status listener for %s", host)
-        if on_ad_skip is not None:
-            handler = _ad_skip_handler(on_ad_skip)
+        if on_status is not None:
+            handler = _status_handler(on_status)
             conn.cast.register_handler(handler)
             with _cast_lock:
-                conn.ad_skip_handler = handler
+                conn.status_handler = handler
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("Failed to register listener: %s", err)
 

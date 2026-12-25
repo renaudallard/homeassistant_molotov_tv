@@ -74,6 +74,7 @@ from .browse import (
     build_search_results_browse,
     episode_browse_child,
 )
+from .cast_status import read_clock, read_skip_to
 from .chromecast import (
     CastConnection,
     MolotovCastError,
@@ -203,6 +204,8 @@ class CastSessionState:
     # Where the custom receiver offers to skip the ad break playback is in
     # (media time, s); None when it offers none.
     skip_to: float | None = None
+    # The time of the day at the start of a live channel's media (see read_clock).
+    clock: int | None = None
 
     def read_duration(self) -> None:
         """Take the duration given before anything listened for it.
@@ -692,6 +695,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "connected": s.connected,
                     "state": s.player_state,
                     "skip_to": s.skip_to,
+                    "clock": s.clock,
+                    "programs": guide_times(self.coordinator.data, s.content_id),
                 }
                 for host, s in self._cast_sessions.items()
             }
@@ -1824,29 +1829,31 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             if info is not None:
                 await async_cast_select_track(self.hass, session.host, info["id"])
 
-    def _make_ad_skip_handler(self, host: str):
-        """Create a per-host ad break report callback (pychromecast thread)."""
+    def _make_receiver_handler(self, host: str):
+        """Create a per-host callback for whole statuses (pychromecast thread)."""
 
-        def handler(report: dict[str, Any]) -> None:
-            self.hass.loop.call_soon_threadsafe(self._on_ad_skip_for_host, host, report)
+        def handler(status: dict[str, Any]) -> None:
+            self.hass.loop.call_soon_threadsafe(
+                self._on_receiver_report_for_host,
+                host,
+                read_skip_to(status),
+                read_clock(status, time.time()),
+            )
 
         return handler
 
-    def _on_ad_skip_for_host(self, host: str, report: dict[str, Any]) -> None:
-        """Keep where the receiver offers to skip, for the panel to offer it."""
+    def _on_receiver_report_for_host(
+        self, host: str, skip_to: float | None, clock: int | None
+    ) -> None:
+        """Keep what the panel shows of the receiver's own status."""
         if self._removed:
             return
         session = self._cast_sessions.get(host)
         if not session:
             return
-        value = report.get("skip_to")
-        skip_to = (
-            float(value)
-            if isinstance(value, (int, float)) and not isinstance(value, bool)
-            else None
-        )
-        if skip_to != session.skip_to:
+        if (skip_to, clock) != (session.skip_to, session.clock):
             session.skip_to = skip_to
+            session.clock = clock
             self.async_write_ha_state()
 
     def _make_cast_status_handler(self, host: str):
@@ -2082,7 +2089,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self.hass,
                 resolved_target,
                 self._make_cast_status_handler(resolved_target),
-                self._make_ad_skip_handler(resolved_target),
+                self._make_receiver_handler(resolved_target),
             )
             session.read_duration()
 

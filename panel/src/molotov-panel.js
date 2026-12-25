@@ -2980,8 +2980,12 @@ class MolotovPanel extends LitElement {
   }
 
   _castBar() {
-    if (this._castIsLive) return { ...EMPTY_BAR, live: true };
-    return { live: false, start: 0, end: this._castDuration, at: this._castTime };
+    if (!this._castIsLive) {
+      return { live: false, start: 0, end: this._castDuration, at: this._castTime };
+    }
+    // Until the TV says what time of the day its media starts at, there is no bar
+    const { clock, programs } = this._activeCasts[this._castTarget] || {};
+    return clock ? liveBar(clock + this._castTime, programs) : { ...EMPTY_BAR, live: true };
   }
 
   _renderProgress({ live, start, end, at }, seekTo) {
@@ -3773,7 +3777,7 @@ class MolotovPanel extends LitElement {
             <!-- Cast controls -->
             <div class="custom-controls">
               <div class="progress-container">
-                ${this._renderProgress(this._castBar(), (place) => this._castSeek(place))}
+                ${this._renderProgress(this._castBar(), (place) => this._castSeekTo(place))}
               </div>
 
               <div class="controls-row">
@@ -3998,8 +4002,14 @@ class MolotovPanel extends LitElement {
     }
   }
 
+  // To a place on the bar; the device keeps to what its live window holds.
+  async _castSeekTo(place) {
+    await this._castSeek(Math.max(0, this._castTime + place - this._castBar().at));
+  }
+
   async _castSeekBeginning() {
-    await this._castSeek(0);
+    const { live, start } = this._castBar();
+    if (start || !live) await this._castSeekTo(start);
   }
 
   async _castSkipBack30() {
