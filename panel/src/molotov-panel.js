@@ -2187,7 +2187,8 @@ class MolotovPanel extends LitElement {
   }
 
   _setEpisodePlaylist(episode, parentTitle, episodeMaps, isRecording) {
-    for (const episodes of Object.values(episodeMaps)) {
+    // Or in the list being played, which a new search has closed
+    for (const episodes of [...Object.values(episodeMaps), this._episodePlaylist]) {
       const idx = episodes.findIndex(ep => ep.mediaContentId === episode.mediaContentId);
       if (idx !== -1) {
         this._episodePlaylist = episodes;
