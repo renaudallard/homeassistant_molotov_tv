@@ -51,6 +51,7 @@ _LOGGER = logging.getLogger(__name__)
 CAST_CONNECT_TIMEOUT = 30
 CAST_MEDIA_TIMEOUT = 15
 CAST_STATUS_TIMEOUT = 5
+CAST_COMMAND_TIMEOUT = 10
 # Longer than pychromecast takes to notice that a device is gone (25 s): one
 # still connected after that is there.
 CAST_QUIT_TIMEOUT = 30
@@ -965,6 +966,34 @@ def _cast_stop(host: str) -> bool:
     )
 
 
+def _send_media_command(mc: Any, command: str, **values: Any) -> None:
+    """Send [command] for what plays, and raise unless the device takes it.
+
+    pychromecast counts any answer as done, a refusal too.
+    """
+    from pychromecast.response_handler import WaitResponse
+
+    media_session = mc.status.media_session_id
+    if media_session is None:
+        raise MolotovCastError("nothing plays")
+    answer = WaitResponse(CAST_COMMAND_TIMEOUT, command)
+    mc.send_message(
+        {"type": command, "mediaSessionId": media_session, **values},
+        inc_session_id=True,
+        callback_function=answer.callback,
+    )
+    answer.wait_response()
+    refusals = ("INVALID_REQUEST", "INVALID_PLAYER_STATE", "ERROR")
+    if answer.response and answer.response.get("type") in refusals:
+        raise MolotovCastError(
+            f"refused by the device ({answer.response.get('reason', 'no reason')})"
+        )
+
+
+def _seek(mc: Any, position: float) -> None:
+    _send_media_command(mc, "SEEK", currentTime=position, resumeState="PLAYBACK_START")
+
+
 def _cast_control(host: str, action: str, *args: Any) -> bool:
     """Execute a control action on a Chromecast. Returns True if successful."""
     conn = get_cast_connection(host)
@@ -988,8 +1017,6 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         _LOGGER.info("Reconnected to %s, retrying %s", host, action)
 
     try:
-        from pychromecast.response_handler import WaitResponse
-
         ours = action.startswith(("volume", "mute")) or _wait_for_our_app(conn, action)
         if not ours and action != "stop":
             _LOGGER.warning("Our app no longer runs on %s, cannot %s", host, action)
@@ -1001,9 +1028,9 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         _LOGGER.debug("Executing %s on %s", action, host)
 
         if action == "pause":
-            mc.pause()
+            _send_media_command(mc, "PAUSE")
         elif action == "play":
-            mc.play()
+            _send_media_command(mc, "PLAY")
         elif action == "stop":
             # Another app is left alone: ours plays nothing any more. Ours is
             # closed, as it does itself on a media stop, which would be refused
@@ -1013,20 +1040,10 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
             _notify_connection_status(host, False)
             remove_active_cast(host, conn)
         elif action == "seek" and args:
-            mc.seek(args[0])
+            _seek(mc, args[0])
         elif action == "select_tracks" and args:
             # pychromecast only sends one
-            answer = WaitResponse(CAST_STATUS_TIMEOUT, action)
-            mc.send_message(
-                {
-                    "type": "EDIT_TRACKS_INFO",
-                    "activeTrackIds": args[0],
-                    "mediaSessionId": mc.status.media_session_id,
-                },
-                inc_session_id=True,
-                callback_function=answer.callback,
-            )
-            answer.wait_response()
+            _send_media_command(mc, "EDIT_TRACKS_INFO", activeTrackIds=args[0])
         elif action == "volume" and args:
             cast.set_volume(args[0])
         elif action == "mute" and args:
@@ -1034,15 +1051,13 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         elif action == "skip_forward" and args:
             status = mc.status
             if status and status.adjusted_current_time is not None:
-                new_pos = status.adjusted_current_time + args[0]
-                mc.seek(new_pos)
+                _seek(mc, status.adjusted_current_time + args[0])
             else:
                 _LOGGER.warning("Cannot skip forward: no current position")
         elif action == "skip_back" and args:
             status = mc.status
             if status and status.adjusted_current_time is not None:
-                new_pos = max(0, status.adjusted_current_time - args[0])
-                mc.seek(new_pos)
+                _seek(mc, max(0, status.adjusted_current_time - args[0]))
             else:
                 _LOGGER.warning("Cannot skip back: no current position")
         elif action == "volume_up" and args:
