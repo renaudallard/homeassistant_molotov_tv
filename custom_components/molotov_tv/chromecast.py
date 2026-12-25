@@ -370,11 +370,6 @@ def attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> boo
                 _disconnect_casts([cast])
                 return False
 
-            if conn.status_listener is not None:
-                cast.media_controller.register_status_listener(conn.status_listener)
-            if conn.status_handler is not None:
-                cast.register_handler(conn.status_handler)
-
             # Update connection only if it's still registered, and not back
             # already: another command may be waiting for an answer on it.
             old_cast = None
@@ -397,6 +392,16 @@ def attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> boo
                 # Drop the connection we just made (outside the lock).
                 _disconnect_casts([cast])
                 return False
+
+            if old_cast is not cast:
+                # Not before: a newer cast to the host may have its own session
+                if conn.status_handler is not None:
+                    cast.register_handler(conn.status_handler)
+                if conn.status_listener is not None:
+                    controller = cast.media_controller
+                    controller.register_status_listener(conn.status_listener)
+                    # Its first one may have come already, the next is for a change
+                    conn.status_listener.new_media_status(controller.status)
 
             # Disconnect the connection not kept so its socket and thread are
             # not leaked (outside the lock).
@@ -809,11 +814,13 @@ def _cast_register_listener(
         return
     try:
         listener = MediaStatusListener(conn, callback)
-        if _plays_ours(conn, conn.cast.media_controller.status):
-            conn.named = True
         # Kept first: a reconnection may come in between
         conn.status_listener = listener
-        conn.cast.media_controller.register_status_listener(listener)
+        controller = conn.cast.media_controller
+        controller.register_status_listener(listener)
+        # An idle one may be from what played before
+        if not controller.status.player_is_idle:
+            listener.new_media_status(controller.status)
         _LOGGER.debug("Registered status listener for %s", host)
         if on_status is not None:
             handler = _status_handler(on_status)
