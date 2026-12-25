@@ -67,6 +67,9 @@ _LOGGER = logging.getLogger(__name__)
 
 # The last client of each entry, kept past its unload.
 DATA_CLIENTS = f"{DOMAIN}_clients"
+# The resume positions of each entry, kept too: the unload does not wait for
+# those saved then to be written.
+DATA_RESUME_STORES = f"{DOMAIN}_resume_stores"
 
 
 @callback
@@ -159,8 +162,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
 
     # Initialize resume position storage
-    resume_store = ResumePositionStore(hass, entry.entry_id)
-    await resume_store.async_load()
+    resume_stores = hass.data.setdefault(DATA_RESUME_STORES, {})
+    resume_store = resume_stores.get(entry.entry_id)
+    if resume_store is None:
+        resume_store = ResumePositionStore(hass, entry.entry_id)
+        await resume_store.async_load()
+        resume_stores[entry.entry_id] = resume_store
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = {
         "api": api,
@@ -230,5 +237,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Forget the client of a removed entry."""
+    """Forget what is kept of a removed entry."""
     _async_clients(hass).pop(entry.entry_id, None)
+    hass.data.get(DATA_RESUME_STORES, {}).pop(entry.entry_id, None)

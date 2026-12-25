@@ -164,7 +164,7 @@ Pendant la lecture sur Chromecast, vous pouvez changer de chaîne ou de programm
 
 ### Reprise de lecture (Continue Watching)
 L'intégration mémorise automatiquement votre position pour le contenu VOD (replay, enregistrements) :
-*   **Sauvegarde automatique :** La position est enregistrée lorsque vous arrêtez la lecture, y compris avec la télécommande du téléviseur, ou lancez autre chose sur le même Chromecast.
+*   **Sauvegarde automatique :** La position est enregistrée lorsque vous arrêtez la lecture, y compris avec la télécommande du téléviseur, ou lancez autre chose sur le même Chromecast. Elle l'est aussi quand Home Assistant s'arrête ou que l'intégration est rechargée pendant un cast : le téléviseur continue alors la lecture seul.
 *   **Reprise automatique :** Lors du relancement du même contenu, même depuis un autre endroit (enregistrements, page de la série, replays, recherche), la lecture reprend là où vous vous étiez arrêté.
 *   **Critères de sauvegarde :**
     *   Position sauvegardée uniquement si > 60 secondes de visionnage.

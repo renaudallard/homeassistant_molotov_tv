@@ -52,7 +52,8 @@ from homeassistant.components.media_player import (
 )
 from homeassistant.components.zeroconf import async_get_instance
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -440,6 +441,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         self._connection_handler = _connection_handler
         register_connection_callback(_connection_handler)
+        self.async_on_remove(
+            self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._async_on_stop)
+        )
+
+    async def _async_on_stop(self, _event: Event) -> None:
+        """Save the place in what plays, which goes on without Home Assistant."""
+        for session in list(self._cast_sessions.values()):
+            await self._async_save_position(session, session.position_reached())
 
     async def async_will_remove_from_hass(self) -> None:
         """Called when entity is about to be removed from hass."""
@@ -453,6 +462,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # config-entry reloads).
         for session in list(self._cast_sessions.values()):
             await self._async_stop_health_monitor_for(session)
+            # Not waited for: an unload cancelled in a wait leaves the entry stuck
+            self.hass.async_create_task(
+                self._async_save_position(session, session.position_reached())
+            )
             _close_connection(session)
         self._cast_sessions.clear()
 
