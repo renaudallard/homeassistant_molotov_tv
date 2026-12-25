@@ -1375,6 +1375,7 @@ class MolotovPanel extends LitElement {
     this._castVolume = 0.5;
     this._castMuted = false;
     this._castTime = 0;
+    this._castAsked = null; // the place it is being taken to
     this._castDuration = 0;
     this._castIsLive = false;
     this._castBasePosition = 0;
@@ -2299,6 +2300,7 @@ class MolotovPanel extends LitElement {
         this._castPlaying = true;
         this._castLoading = false;
         this._castTarget = castTarget;
+        this._castAsked = null;
         this._castTitle = state.attributes.media_title || "En cours de lecture";
         this._startCastProgressUpdate();
         console.log("[Molotov Panel] Cast playback detected:", castTarget, "total casts:", Object.keys(activeCasts).length);
@@ -2308,6 +2310,8 @@ class MolotovPanel extends LitElement {
         ? new Date(state.attributes.media_position_updated_at).getTime() / 1000
         : null;
       const moved = updatedAt !== this._castPositionUpdatedAt;
+      // Another film has begun, whose place is not known yet
+      if (moved && updatedAt === null) this._castAsked = null;
       this._castPositionUpdatedAt = updatedAt;
       this._castBasePosition = state.attributes.media_position || 0;
       this._castDuration = state.attributes.media_duration || 0;
@@ -3795,16 +3799,16 @@ class MolotovPanel extends LitElement {
                   <button class="icon-btn" @click=${this._castSeekBeginning}>
                     <ha-icon icon="mdi:skip-previous"></ha-icon>
                   </button>
-                  <button class="icon-btn" @click=${this._castSkipBack30}>
+                  <button class="icon-btn" @click=${() => this._castSkip(-30)}>
                     <ha-icon icon="mdi:rewind-30"></ha-icon>
                   </button>
-                  <button class="icon-btn" @click=${this._castSkipBack10}>
+                  <button class="icon-btn" @click=${() => this._castSkip(-10)}>
                     <ha-icon icon="mdi:rewind-10"></ha-icon>
                   </button>
                   <button class="icon-btn" @click=${this._toggleCastPlayPause}>
                     <ha-icon icon=${this._castPaused ? "mdi:play" : "mdi:pause"}></ha-icon>
                   </button>
-                  <button class="icon-btn" @click=${this._castSkipForward}>
+                  <button class="icon-btn" @click=${() => this._castSkip(30)}>
                     <ha-icon icon="mdi:fast-forward-30"></ha-icon>
                   </button>
                   ${this._castSkipTo !== null
@@ -3978,31 +3982,22 @@ class MolotovPanel extends LitElement {
     }
   }
 
-  async _castSkipForward() {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
-    try {
-      await this.hass.callService("media_player", "media_next_track", {
-        entity_id: entityId,
-      });
-    } catch (err) {
-      console.error("[Molotov Panel] Skip forward failed:", err);
-    }
+  async _castSeek(position) {
+    await this._castMove(position, "media_seek", { seek_position: position });
   }
 
-  async _castSeek(position) {
+  // [position] is where this leads, for a press that follows before the TV answers.
+  async _castMove(position, service, data) {
     const entityId = this._getEntityId();
     if (!entityId) return;
 
+    this._castAsked = position;
     try {
-      await this.hass.callService("media_player", "media_seek", {
-        entity_id: entityId,
-        seek_position: position,
-      });
+      await this.hass.callService("media_player", service, { entity_id: entityId, ...data });
     } catch (err) {
       console.error("[Molotov Panel] Cast seek failed:", err);
     }
+    if (this._castAsked === position) this._castAsked = null;
   }
 
   // To a place on the bar; the device keeps to what its live window holds.
@@ -4015,12 +4010,16 @@ class MolotovPanel extends LitElement {
     if (start || !live) await this._castSeekTo(start);
   }
 
-  async _castSkipBack30() {
-    await this._castSeek(Math.max(0, this._castTime - 30));
-  }
-
-  async _castSkipBack10() {
-    await this._castSeek(Math.max(0, this._castTime - 10));
+  // On or back by some seconds: presses in a row add up before the TV answers.
+  async _castSkip(seconds) {
+    const place = Math.max(0, (this._castAsked ?? this._castTime) + seconds);
+    // Home Assistant counts its 30 seconds from where the TV is, whatever the
+    // clock of this browser says.
+    if (seconds === 30 && this._castAsked === null) {
+      await this._castMove(place, "media_next_track");
+    } else {
+      await this._castSeek(place);
+    }
   }
 
   // To where the receiver offers to skip the ad break, as its pill on the TV does.
