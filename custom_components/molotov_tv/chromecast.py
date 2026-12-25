@@ -635,9 +635,11 @@ async def async_cast_switch_media(
     custom_data: dict[str, Any],
     title: str | None,
     is_live: bool,
+    start: float | None,
 ) -> bool:
     """Switch media on an existing cast connection without reconnecting.
 
+    It plays from [start] (s), or from its beginning when None.
     Returns True if switch succeeded, False if a full reconnect is needed.
     """
     return await hass.async_add_executor_job(
@@ -648,6 +650,7 @@ async def async_cast_switch_media(
         custom_data,
         title,
         is_live,
+        start,
     )
 
 
@@ -658,6 +661,7 @@ def _cast_switch_media_blocking(
     custom_data: dict[str, Any],
     title: str | None,
     is_live: bool,
+    start: float | None,
 ) -> bool:
     """Switch media on existing connection. Returns True on success."""
     conn = get_cast_connection(host)
@@ -680,11 +684,15 @@ def _cast_switch_media_blocking(
 
         media_info = {"customData": custom_data}
 
+        # The statuses sent while the new media loads would still give the old one
+        cast.media_controller.status.duration = None
+
         if title:
             cast.media_controller.play_media(
                 asset_url,
                 content_type,
                 title=title,
+                current_time=start,
                 stream_type=stream_type,
                 media_info=media_info,
             )
@@ -692,6 +700,7 @@ def _cast_switch_media_blocking(
             cast.media_controller.play_media(
                 asset_url,
                 content_type,
+                current_time=start,
                 stream_type=stream_type,
                 media_info=media_info,
             )

@@ -518,6 +518,16 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.credits_sec,
             )
 
+    async def _async_resume_position(
+        self, media_id: str, is_live: bool
+    ) -> float | None:
+        """Where [media_id] was left, None to play it from its start."""
+        payload = decode_asset_payload_from_media_id(media_id) or {}
+        if is_live or payload.get("from_start"):
+            return None
+        saved = await self._resume_store.async_get_position(media_id) or {}
+        return saved.get("position") or None
+
     async def _async_start_health_monitor_for(self, session: CastSessionState) -> None:
         """Start periodic cast health monitoring for a session."""
         if session.health_unsub is not None:
@@ -967,6 +977,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 target_host,
             )
 
+            self._check_not_removed()
+            # Before the load, whose status clears it, and before the place to
+            # start from is read: the same film may be cast again.
+            await self._async_save_position(session, session.position_reached())
+            start = await self._async_resume_position(media_id, is_live)
+
             success = await async_cast_switch_media(
                 self.hass,
                 target_host,
@@ -975,6 +991,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 custom_data,
                 title,
                 is_live,
+                start,
             )
 
             if success:
@@ -982,7 +999,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.content_id = media_id
                 session.is_live = is_live
                 session.credits_sec = custom_data.get("credits_sec")
-                session.position = 0.0
+                session.position = start or 0.0
                 session.duration = None
                 session.position_updated_at = None
                 session.read_duration()
@@ -2247,23 +2264,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
             session.read_duration()
 
-            # Check for resume position (VOD only), unless asked from its start.
-            payload = decode_asset_payload_from_media_id(media_id) or {}
-            if not is_live and not payload.get("from_start"):
-                resume_data = await self._resume_store.async_get_position(media_id)
-                if resume_data:
-                    saved_position = resume_data.get("position", 0)
-                    if saved_position > 0:
-                        _LOGGER.info(
-                            "Resuming %s at position %.1f",
-                            title,
-                            saved_position,
-                        )
-                        # Small delay to let cast stabilize
-                        await asyncio.sleep(1)
-                        await async_cast_seek(
-                            self.hass, resolved_target, saved_position
-                        )
+            start = await self._async_resume_position(media_id, is_live)
+            if start:
+                _LOGGER.info("Resuming %s at position %.1f", title, start)
+                # Small delay to let cast stabilize
+                await asyncio.sleep(1)
+                await async_cast_seek(self.hass, resolved_target, start)
 
             self.async_write_ha_state()
             _LOGGER.debug(
