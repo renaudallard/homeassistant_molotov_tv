@@ -331,10 +331,11 @@ async def async_is_our_app_running(hass: HomeAssistant, host: str) -> bool:
 def is_cast_connected(host: str) -> bool:
     """Check if cast connection is still alive."""
     conn = get_cast_connection(host)
-    if not conn:
-        return False
+    return conn is not None and _is_connected(conn.cast)
+
+
+def _is_connected(cast: Any) -> bool:
     try:
-        cast = conn.cast
         return (
             cast is not None
             and cast.socket_client is not None
@@ -392,12 +393,15 @@ def _attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> bo
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Failed to re-register the status handler: %s", err)
 
-            # Update connection only if it's still registered
+            # Update connection only if it's still registered, and not back
+            # already: another command may be waiting for an answer on it.
             old_cast = None
             aborted = False
             with _cast_lock:
                 if _active_casts.get(host) is not conn:
                     aborted = True
+                elif _is_connected(conn.cast):
+                    old_cast = cast
                 else:
                     old_cast = conn.cast
                     conn.cast = cast
@@ -412,9 +416,9 @@ def _attempt_reconnect(host: str, attempts: int = CAST_RECONNECT_ATTEMPTS) -> bo
                 _disconnect_casts([cast])
                 return False
 
-            # Disconnect the superseded connection so its socket and thread are
+            # Disconnect the connection not kept so its socket and thread are
             # not leaked (outside the lock).
-            if old_cast is not None and old_cast is not cast:
+            if old_cast is not None:
                 _disconnect_casts([old_cast])
 
             _LOGGER.info("Successfully reconnected to %s", host)
