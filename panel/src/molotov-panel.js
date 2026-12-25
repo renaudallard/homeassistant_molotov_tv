@@ -150,6 +150,9 @@ class MolotovPanel extends LitElement {
       _castPlaying: { type: Boolean },
       _castTarget: { type: String },
       _castTitle: { type: String },
+      _castPaused: { type: Boolean },
+      _castVolume: { type: Number },
+      _castMuted: { type: Boolean },
       _castTime: { type: Number },
       _castDuration: { type: Number },
       _castIsLive: { type: Boolean },
@@ -1368,6 +1371,9 @@ class MolotovPanel extends LitElement {
     this._activeCasts = {};
     this._focusedCastHost = null;
     this._castProgressInterval = null;
+    this._castPaused = false;
+    this._castVolume = 0.5;
+    this._castMuted = false;
     this._castTime = 0;
     this._castDuration = 0;
     this._castIsLive = false;
@@ -2304,9 +2310,9 @@ class MolotovPanel extends LitElement {
       this._castPositionUpdatedAt = updatedAt;
       this._castBasePosition = state.attributes.media_position || 0;
       this._castDuration = state.attributes.media_duration || 0;
-      this._volume = state.attributes.volume_level ?? 0.5;
-      this._muted = state.attributes.is_volume_muted || false;
-      this._paused = state.state === "paused";
+      this._castVolume = state.attributes.volume_level ?? 0.5;
+      this._castMuted = state.attributes.is_volume_muted || false;
+      this._castPaused = state.state === "paused";
       this._castTitle = state.attributes.media_title || this._castTitle;
       this._castIsLive = state.attributes.is_live || false;
       if (moved) this._updateCastProgress();
@@ -2615,7 +2621,7 @@ class MolotovPanel extends LitElement {
       return;
     }
     // Interpolate position from last known position + elapsed time
-    if (this._castBasePosition != null && this._castPositionUpdatedAt && !this._paused) {
+    if (this._castBasePosition != null && this._castPositionUpdatedAt && !this._castPaused) {
       const now = Date.now() / 1000;
       const elapsed = Math.max(0, now - this._castPositionUpdatedAt);
       this._castTime = this._castBasePosition + elapsed;
@@ -3551,7 +3557,7 @@ class MolotovPanel extends LitElement {
             <span class="mini-live-badge">DIRECT</span>
           ` : ""}
           <button class="icon-btn" @click=${this._toggleCastPlayPause}>
-            <ha-icon icon=${this._paused ? "mdi:play" : "mdi:pause"}></ha-icon>
+            <ha-icon icon=${this._castPaused ? "mdi:play" : "mdi:pause"}></ha-icon>
           </button>
           <button class="icon-btn" @click=${this._stopCastPlayback}>
             <ha-icon icon="mdi:stop"></ha-icon>
@@ -3795,7 +3801,7 @@ class MolotovPanel extends LitElement {
                     <ha-icon icon="mdi:rewind-10"></ha-icon>
                   </button>
                   <button class="icon-btn" @click=${this._toggleCastPlayPause}>
-                    <ha-icon icon=${this._paused ? "mdi:play" : "mdi:pause"}></ha-icon>
+                    <ha-icon icon=${this._castPaused ? "mdi:play" : "mdi:pause"}></ha-icon>
                   </button>
                   <button class="icon-btn" @click=${this._castSkipForward}>
                     <ha-icon icon="mdi:fast-forward-30"></ha-icon>
@@ -3810,9 +3816,9 @@ class MolotovPanel extends LitElement {
                   <div class="volume-container">
                     <button class="icon-btn" @click=${this._toggleCastMute}>
                       <ha-icon
-                        icon=${this._muted || this._volume === 0
+                        icon=${this._castMuted || this._castVolume === 0
                           ? "mdi:volume-off"
-                          : this._volume < 0.5
+                          : this._castVolume < 0.5
                           ? "mdi:volume-medium"
                           : "mdi:volume-high"}
                       ></ha-icon>
@@ -3823,7 +3829,7 @@ class MolotovPanel extends LitElement {
                       min="0"
                       max="1"
                       step="0.05"
-                      .value=${this._muted ? 0 : this._volume}
+                      .value=${this._castMuted ? 0 : this._castVolume}
                       @input=${this._handleCastVolumeChange}
                     />
                   </div>
@@ -3957,7 +3963,7 @@ class MolotovPanel extends LitElement {
     if (!entityId) return;
 
     try {
-      if (this._paused) {
+      if (this._castPaused) {
         await this.hass.callService("media_player", "media_play", {
           entity_id: entityId,
         });
@@ -4026,7 +4032,7 @@ class MolotovPanel extends LitElement {
     if (!entityId) return;
 
     const volume = parseFloat(e.target.value);
-    this._volume = volume;
+    this._castVolume = volume;
 
     try {
       await this.hass.callService("media_player", "volume_set", {
@@ -4042,12 +4048,13 @@ class MolotovPanel extends LitElement {
     const entityId = this._getEntityId();
     if (!entityId) return;
 
+    const muted = !this._castMuted;
     try {
       await this.hass.callService("media_player", "volume_mute", {
         entity_id: entityId,
-        is_volume_muted: !this._muted,
+        is_volume_muted: muted,
       });
-      this._muted = !this._muted;
+      this._castMuted = muted;
     } catch (err) {
       console.error("[Molotov Panel] Mute toggle failed:", err);
     }
