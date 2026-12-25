@@ -80,11 +80,17 @@ class BrowseAsset:
     end: datetime | None = None
     program_id: str | None = None
     channel_id: str | None = None
+    channel_logo: str | None = None
     asset_type: str | None = None
     episode_id: str | None = None
     available_from: datetime | None = None
     available_until: datetime | None = None
     is_locked: bool = False
+
+    @property
+    def is_dead(self) -> bool:
+        """Nothing to play or open: for Molotov Extra only, or not broadcast yet."""
+        return self.is_locked or self.asset_type == "airing"
 
 
 @dataclass(slots=True)

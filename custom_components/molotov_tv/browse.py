@@ -31,6 +31,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import string
+from collections import Counter
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.components.media_player import BrowseMedia, MediaClass
@@ -148,10 +150,9 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
     if asset.episode_title:
         display_title = f"{asset.title} - {asset.episode_title}"
 
-    if asset.is_locked or asset.asset_type == "airing":
-        # Reserved for the paid Molotov Extra add-on, or not broadcast yet: show
-        # it but make it a dead node so it can be neither played nor browsed
-        # into.
+    if asset.is_dead:
+        # Show it but make it a dead node so it can be neither played nor
+        # browsed into.
         return BrowseMedia(
             title=f"{'🔒' if asset.is_locked else '🕒'} {display_title}",
             media_class=MediaClass.VIDEO,
@@ -264,12 +265,22 @@ def build_search_results_browse(
     title: str,
     content_id: str,
     assets: list[BrowseAsset],
+    data: EpgData,
     show_search: bool = False,
 ) -> BrowseMedia:
-    """Build a BrowseMedia with search results."""
-    children: list[BrowseMedia] = [
-        asset_browse_child(asset, MEDIA_SEARCH_RESULT_PREFIX) for asset in assets
-    ]
+    """Build a BrowseMedia with search results.
+
+    Series of the same title are told apart by the name of their channel, which
+    the logo on their card gives, when the guide has that channel.
+    """
+    series = Counter(a.title.lower() for a in assets if a.asset_type == "serie")
+    names = {channel.poster: channel.label for channel in data.channels}
+    children: list[BrowseMedia] = []
+    for asset in assets:
+        name = names.get(asset.channel_logo) if asset.channel_logo else None
+        if name and series[asset.title.lower()] > 1:
+            asset = replace(asset, title=f"{asset.title} ({name})")
+        children.append(asset_browse_child(asset, MEDIA_SEARCH_RESULT_PREFIX))
 
     if not children:
         children.append(

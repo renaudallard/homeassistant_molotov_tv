@@ -384,6 +384,11 @@ def _papi_text(node: Any) -> str | None:
     return None
 
 
+def _papi_url(node: Any) -> str | None:
+    url = _as_dict(node).get("url")
+    return url if isinstance(url, str) and url else None
+
+
 def _papi_image(component: dict[str, Any]) -> str | None:
     body = _as_dict(component.get("body"))
     for node in (
@@ -393,10 +398,8 @@ def _papi_image(component: dict[str, Any]) -> str | None:
         component.get("image_compact"),
         body.get("station_logo"),
     ):
-        if isinstance(node, dict):
-            url = node.get("url")
-            if isinstance(url, str) and url:
-                return url
+        if url := _papi_url(node):
+            return url
     return None
 
 
@@ -498,11 +501,13 @@ def parse_papi_card(component: Any, api: MolotovApi) -> BrowseAsset | None:
         )
     if series_id:
         # A series is a container browsed into for its episodes (catch-up).
+        body = _as_dict(component.get("body"))
         return BrowseAsset(
             title=label or series_id,
             asset_url="",
             asset_type="serie",
             program_id=series_id,
+            channel_logo=_papi_url(body.get("station_logo")),
             episode_title=subtitle,
             thumbnail=image,
             is_locked=is_locked,
@@ -742,18 +747,20 @@ def parse_papi_sections(data: Any, api: MolotovApi) -> list[BrowseAsset]:
 
 
 def parse_papi_search(data: Any, api: MolotovApi) -> list[BrowseAsset]:
-    """Parse a /papi/v1/search/content grid into deduped search results."""
-    seen: set[str] = set()
-    unique: list[BrowseAsset] = []
-    # Search returns the same show once per channel; keep one card per title.
+    """Parse a /papi/v1/search/content grid into its search results.
+
+    A film or a programme comes once per channel: one card is kept, in the place
+    of the first, that has something to play if any does. Series of one title on
+    different channels are different series, each with its own episodes, and are
+    all kept.
+    """
+    kept: dict[tuple[str, str | None], BrowseAsset] = {}
     for asset in parse_papi_sections(data, api):
-        key = (asset.title or "").strip().lower()
-        if key and key in seen:
-            continue
-        if key:
-            seen.add(key)
-        unique.append(asset)
-    return unique
+        series_id = asset.program_id if asset.asset_type == "serie" else None
+        key = (asset.title.strip().lower(), series_id)
+        if key not in kept or (kept[key].is_dead and not asset.is_dead):
+            kept[key] = asset
+    return list(kept.values())
 
 
 # --- Cast discovery helpers ---

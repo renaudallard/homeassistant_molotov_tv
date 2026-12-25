@@ -1408,6 +1408,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     f"Recherche: {query}",
                     f"{MEDIA_SEARCH_PREFIX}:{query}",
                     results,
+                    self.coordinator.data,
                     show_search=True,
                 )
                 browse.children = [
@@ -1425,7 +1426,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         children: list[BrowseAsset] = []
         browse = build_search_results_browse(
-            "Recherche", MEDIA_SEARCH, children, show_search=True
+            "Recherche",
+            MEDIA_SEARCH,
+            children,
+            self.coordinator.data,
+            show_search=True,
         )
 
         browse.children = [
@@ -1458,6 +1463,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     f"Recherche: {query}",
                     f"{MEDIA_SEARCH_PREFIX}:{query}",
                     cached_results,
+                    self.coordinator.data,
                     show_search=True,
                 )
 
@@ -1470,6 +1476,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 f"Recherche: {query}",
                 f"{MEDIA_SEARCH_PREFIX}:{query}",
                 results,
+                self.coordinator.data,
                 show_search=True,
             )
         except MolotovApiError as err:
