@@ -1871,7 +1871,8 @@ class MolotovPanel extends LitElement {
   }
 
   async _play(entityId, mediaContentId) {
-    const local = this._isLocalPlayback();
+    const cast = this._isLocalPlayback() ? null : {};
+    if (cast) this._lastCast = cast;
     try {
       await this.hass.callService("media_player", "play_media", {
         entity_id: entityId,
@@ -1880,7 +1881,8 @@ class MolotovPanel extends LitElement {
       });
     } finally {
       // The call lasts until the TV has been given what to play, or refuses it.
-      if (!local) this._castLoading = false;
+      // Another cast may have been asked for meanwhile: the banner is its own.
+      if (cast && this._lastCast === cast) this._castLoading = false;
     }
   }
 
@@ -2325,7 +2327,6 @@ class MolotovPanel extends LitElement {
         // An episode that follows another leaves a minimised player so.
         this._castMinimized = this._isMobile || (!this._castPlaying && this._castMinimized);
         this._castPlaying = true;
-        this._castLoading = false;
         this._castTarget = castTarget;
         this._castAsked = null;
         this._castTitle = state.attributes.media_title || "En cours de lecture";
@@ -2365,7 +2366,6 @@ class MolotovPanel extends LitElement {
     this._castTarget = null;
     this._castTitle = null;
     this._castMinimized = false;
-    this._castLoading = false;
     this._activeCasts = {};
     this._focusedCastHost = null;
     this._castSkipTo = null;
