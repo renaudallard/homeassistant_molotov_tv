@@ -96,6 +96,16 @@ const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0 };
 // How often the place in what plays here is told to Home Assistant.
 const PLACE_EVERY_MS = 10000;
 
+// How old the list of what is on may get while it is on screen.
+const CHANNELS_EVERY_MS = 5 * 60000;
+
+// What to play for a channel in that list: the programme it shows, or, once that
+// is over, whatever follows it.
+function onAirId(mediaId) {
+  const [kind, channelId, , end] = mediaId.split(":");
+  return kind === "program" && end * 1000 <= Date.now() ? `live:${channelId}` : mediaId;
+}
+
 // The bar of a live channel at a time of the day, over the programme that is on
 // then: programs are the [start, end] of those of the channel. One cast from
 // its start begins a few seconds before it, where none may be known.
@@ -1350,7 +1360,9 @@ class MolotovPanel extends LitElement {
     super();
     this._boundOnFullscreenChange = this._onFullscreenChange.bind(this);
     this._boundOnDocumentClick = this._onDocumentClick.bind(this);
+    this._boundRenewChannels = this._renewChannels.bind(this);
     this._channels = [];
+    this._channelsAt = 0; // when they were last asked for
     this._continue = [];
     this._loading = true;
     this._error = null;
@@ -1463,6 +1475,8 @@ class MolotovPanel extends LitElement {
     this._hasLoadedChannels = false;
     document.addEventListener("fullscreenchange", this._boundOnFullscreenChange);
     document.addEventListener("click", this._boundOnDocumentClick);
+    document.addEventListener("visibilitychange", this._boundRenewChannels);
+    this._renewInterval = setInterval(this._boundRenewChannels, 30000);
   }
 
   disconnectedCallback() {
@@ -1483,6 +1497,8 @@ class MolotovPanel extends LitElement {
     this._stopCastProgressUpdate();
     document.removeEventListener("fullscreenchange", this._boundOnFullscreenChange);
     document.removeEventListener("click", this._boundOnDocumentClick);
+    document.removeEventListener("visibilitychange", this._boundRenewChannels);
+    clearInterval(this._renewInterval);
     this._endPageWatch();
   }
 
@@ -1504,11 +1520,56 @@ class MolotovPanel extends LitElement {
       }
       const back = this.hass.connected && changedProperties.get("hass")?.connected === false;
       if (back && this._pageWatch) this._watchPage();
+      if (back) this._channelsAt = 0;
       this._syncWithEntity();
+    }
+    // The list may just have come back on screen
+    this._renewChannels();
+  }
+
+  // The channels with what is on them.
+  async _fetchChannels(entityId) {
+    const result = await this.hass.callWS({
+      type: "media_player/browse_media",
+      entity_id: entityId,
+      media_content_id: "now_playing",
+      media_content_type: "directory",
+    });
+    return (result?.children || []).map((child) => this._parseChannel(child));
+  }
+
+  // Asks for the channels again without a word, when the list on screen is old:
+  // the one there stays until the answer, and if there is none.
+  async _renewChannels() {
+    if (Date.now() - this._channelsAt < CHANNELS_EVERY_MS) return;
+    const entityId = this._getEntityId();
+    const onScreen =
+      this.isConnected &&
+      document.visibilityState === "visible" &&
+      this._activeTab === "live" &&
+      !this._showingSearch &&
+      !this._isPlayerShown();
+    if (!entityId || !onScreen) return;
+
+    this._channelsAt = Date.now();
+    this._loadContinue();
+    try {
+      const channels = await this._fetchChannels(entityId);
+      // Another account may have been chosen meanwhile
+      if (channels.length === 0 || entityId !== this._getEntityId()) return;
+      this._channels = channels;
+      this._loading = false;
+      if (this._error) {
+        this._error = null;
+        await this._fetchCastTargets(entityId, channels[0].mediaContentId);
+      }
+    } catch (err) {
+      console.warn("[Molotov Panel] Failed to renew the channels:", err);
     }
   }
 
   async _loadChannels() {
+    this._channelsAt = Date.now();
     this._loadContinue();
     this._loading = true;
     this._error = null;
@@ -1522,24 +1583,15 @@ class MolotovPanel extends LitElement {
 
       console.log(`[Molotov Panel] Loading channels for ${entityId}`);
 
-      // Use browse_media to get channels with EPG
-      const result = await this.hass.callWS({
-        type: "media_player/browse_media",
-        entity_id: entityId,
-        media_content_id: "now_playing",
-        media_content_type: "directory",
-      });
+      const channels = await this._fetchChannels(entityId);
+      // Another account may have been chosen meanwhile
+      if (entityId !== this._getEntityId()) return;
+      this._channels = channels;
+      console.log(`[Molotov Panel] Loaded ${channels.length} channels`);
 
-      if (result && result.children) {
-        this._channels = result.children.map((child) => this._parseChannel(child));
-        console.log(`[Molotov Panel] Loaded ${this._channels.length} channels`);
-
-        // Fetch cast targets using first channel
-        if (this._channels.length > 0) {
-          await this._fetchCastTargets(entityId, this._channels[0].mediaContentId);
-        }
-      } else {
-        this._channels = [];
+      // Fetch cast targets using first channel
+      if (channels.length > 0) {
+        await this._fetchCastTargets(entityId, channels[0].mediaContentId);
       }
 
       this._loading = false;
@@ -1554,7 +1606,6 @@ class MolotovPanel extends LitElement {
   async _loadContinue() {
     const entityId = this._getEntityId();
     if (!entityId) return;
-    let items = [];
     try {
       const result = await this.hass.callWS({
         type: "media_player/browse_media",
@@ -1562,12 +1613,14 @@ class MolotovPanel extends LitElement {
         media_content_id: "continue_watching",
         media_content_type: "directory",
       });
-      items = (result?.children || []).map((child) => this._parseItem(child));
+      // Another account may have been chosen meanwhile
+      if (entityId !== this._getEntityId()) return;
+      this._continue = (result?.children || [])
+        .map((child) => this._parseItem(child))
+        .filter((item) => !item.isDead);
     } catch (err) {
       console.warn("[Molotov Panel] Failed to load what to continue:", err);
     }
-    // Another account may have been chosen meanwhile
-    if (entityId === this._getEntityId()) this._continue = items.filter((item) => !item.isDead);
   }
 
   async _fetchCastTargets(entityId, sampleMediaId) {
@@ -2463,7 +2516,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(channel.mediaContentId);
+      const mediaContentId = this._buildPlayMediaId(onAirId(channel.mediaContentId));
       await this._play(entityId, mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play failed:", err);
@@ -3153,11 +3206,17 @@ class MolotovPanel extends LitElement {
     `;
   }
 
+  // Whether a player hides the lists.
+  _isPlayerShown() {
+    return (
+      Boolean(this._playing && this._streamData && !this._localMinimized) ||
+      (this._castPlaying && !this._castMinimized)
+    );
+  }
+
   render() {
     const localActive = this._playing && this._streamData;
-    const showFullLocal = localActive && !this._localMinimized;
     const showFullCast = this._castPlaying && !this._castMinimized;
-    const showList = !showFullLocal && !showFullCast;
 
     return html`
       ${localActive ? html`
@@ -3168,7 +3227,7 @@ class MolotovPanel extends LitElement {
         </div>
       ` : ''}
       ${showFullCast ? this._renderCastPlayer() : ''}
-      ${showList ? this._renderChannelList() : ''}
+      ${this._isPlayerShown() ? '' : this._renderChannelList()}
     `;
   }
 
