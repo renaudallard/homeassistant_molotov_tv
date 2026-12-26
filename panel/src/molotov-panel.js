@@ -5,7 +5,7 @@
 
 import { LitElement, html, css } from "lit-element";
 import { makeAdSkip } from "./ad-skip.js";
-import { Recovery } from "./recovery.js";
+import { PAST_S, Recovery, behindLive } from "./recovery.js";
 
 const VERSION = "0.1.22";
 
@@ -91,8 +91,9 @@ function nextEpisodeIndex(episodes, index) {
 }
 
 // What a progress bar runs over and where playback is in it, in seconds: a
-// programme by the clock for a live stream, or else all of what plays.
-const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0 };
+// programme by the clock for a live stream, or else all of what plays; and
+// whether that is the past of a live one.
+const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0, past: false };
 
 // How often the place in what plays here is told to Home Assistant.
 const PLACE_EVERY_MS = 10000;
@@ -110,10 +111,10 @@ function onAirId(mediaId) {
 // The bar of a live channel at a time of the day, over the programme that is on
 // then: programs are the [start, end] of those of the channel. One cast from
 // its start begins a few seconds before it, where none may be known.
-function liveBar(at, programs) {
+function liveBar(at, programs, past) {
   const on = (time) => programs.find(([start, end]) => start <= time && time < end);
   const [start, end] = on(at) || on(at + 60) || [0, 0];
-  return { live: true, start, end, at };
+  return { live: true, start, end, at, past };
 }
 
 class MolotovPanel extends LitElement {
@@ -751,6 +752,16 @@ class MolotovPanel extends LitElement {
         font-size: 10px;
         font-weight: bold;
         margin-left: 8px;
+      }
+
+      button.live-btn {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        color: #f44336;
+        font-size: 11px;
+        white-space: nowrap;
       }
 
       .hidden {
@@ -2850,9 +2861,9 @@ class MolotovPanel extends LitElement {
   _readLocalBar() {
     const player = this._player;
     if (!player.isDynamic()) {
-      return { live: false, start: 0, end: player.duration(), at: player.time() };
+      return { ...EMPTY_BAR, end: player.duration(), at: player.time() };
     }
-    return liveBar(player.timeAsUTC(), this._localPrograms);
+    return liveBar(player.timeAsUTC(), this._localPrograms, behindLive(player) > PAST_S);
   }
 
   _updateProgress() {
@@ -3135,6 +3146,11 @@ class MolotovPanel extends LitElement {
     // Not when the programme on air is not known: it would be the window's start
     if (this._localBar.start || !this._localBar.live) this._localSeekTo(this._localBar.start);
   }
+  _localSeekLive() {
+    this._player?.seekToOriginalLive();
+    // Not left standing there after a pause, as on a Chromecast
+    this._player?.play();
+  }
   _localSkipBack30() { this._localSeek(-30); }
   _localSkipBack10() { this._localSeek(-10); }
   _localSkipForward30() { this._localSeek(30); }
@@ -3308,14 +3324,16 @@ class MolotovPanel extends LitElement {
 
   _castBar() {
     if (!this._castIsLive) {
-      return { live: false, start: 0, end: this._castDuration, at: this._castTime };
+      return { ...EMPTY_BAR, end: this._castDuration, at: this._castTime };
     }
     // Until the TV says what time of the day its media starts at, there is no bar
     const { clock, programs } = this._activeCasts[this._castTarget] || {};
-    return clock ? liveBar(clock + this._castTime, programs) : { ...EMPTY_BAR, live: true };
+    if (!clock) return { ...EMPTY_BAR, live: true };
+    const at = clock + this._castTime;
+    return liveBar(at, programs, Date.now() / 1000 - at > PAST_S);
   }
 
-  _renderProgress({ live, start, end, at }, seekTo) {
+  _renderProgress({ live, start, end, at, past }, seekTo, seekLive) {
     const label = (time) =>
       live ? this._formatClockTime(time * 1000) : this._formatTime(time);
     const length = end - start;
@@ -3331,6 +3349,14 @@ class MolotovPanel extends LitElement {
         <div class="progress-filled" style="width: ${percent}%"></div>
       </div>
       <span>${label(end)}</span>
+      ${past
+        ? html`<button class="icon-btn live-btn" @click=${seekLive}>
+            <ha-icon icon="mdi:broadcast"></ha-icon>
+            <span>Revenir au direct</span>
+          </button>`
+        : live
+        ? html`<span class="live-badge">LIVE</span>`
+        : ""}
     `;
   }
 
@@ -3967,8 +3993,7 @@ class MolotovPanel extends LitElement {
             <!-- Custom controls -->
             <div class="custom-controls ${this._paused ? "" : "autohide"}">
               <div class="progress-container">
-                ${this._renderProgress(this._localBar, (place) => this._localSeekTo(place))}
-                ${this._localBar.live ? html`<span class="live-badge">LIVE</span>` : ""}
+                ${this._renderProgress(this._localBar, (place) => this._localSeekTo(place), () => this._localSeekLive())}
               </div>
 
               <div class="controls-row">
@@ -4071,7 +4096,7 @@ class MolotovPanel extends LitElement {
             <!-- Cast controls -->
             <div class="custom-controls">
               <div class="progress-container">
-                ${this._renderProgress(this._castBar(), (place) => this._castSeekTo(place))}
+                ${this._renderProgress(this._castBar(), (place) => this._castSeekTo(place), () => this._castSeekLive())}
               </div>
 
               <div class="controls-row">
@@ -4288,6 +4313,13 @@ class MolotovPanel extends LitElement {
   async _castSeekBeginning() {
     const { live, start } = this._castBar();
     if (start || !live) await this._castSeekTo(start);
+  }
+
+  // Asked for what is not aired yet, a Chromecast goes to its live point. Far
+  // enough for a browser whose clock is late.
+  async _castSeekLive() {
+    const live = this._castTime + Date.now() / 1000 - this._castBar().at;
+    await this._castMove(live, "media_seek", { seek_position: live + 3600 });
   }
 
   // On or back by some seconds: presses in a row add up before the TV answers.
