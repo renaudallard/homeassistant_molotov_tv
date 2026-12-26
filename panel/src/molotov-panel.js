@@ -1466,6 +1466,7 @@ class MolotovPanel extends LitElement {
     this._asked = null; // the recovery of the last choice to play here
     this._castLists = new Map(); // the list of each episode cast from here
     this._castEnded = null; // what a cast played to its end last, and where
+    this._stopped = []; // the recoveries of what was just stopped
     // Unique session ID for local playback isolation between HA users
     this._sessionId = this._generateSessionId();
     // Entity selector for multi-account support
@@ -1998,7 +1999,8 @@ class MolotovPanel extends LitElement {
         media_content_type: "video",
       });
       // What plays, chosen once more, may have the same address
-      if (this._nextRecovery === choice && this._isFor(this._recovery, mediaId)) this._startAgain();
+      const isSame = [this._recovery, ...this._stopped].some((recovery) => this._isFor(recovery, mediaId));
+      if (this._nextRecovery === choice && isSame) this._startAgain();
     } catch (err) {
       console.error("[Molotov Panel] Play failed:", err);
       if (this._nextRecovery === choice) {
@@ -2064,6 +2066,7 @@ class MolotovPanel extends LitElement {
 
   // The same address as before is not news: starts it again all the same.
   _startAgain() {
+    this._stopped = [];
     this._currentStreamUrl = null;
     this._syncWithEntity();
   }
@@ -2506,7 +2509,10 @@ class MolotovPanel extends LitElement {
     const localStreams = state.attributes.local_streams || {};
     const myStream = localStreams[this._sessionId];
 
-    if (myStream && myStream.url && this._localPlaybackInitiated) {
+    if (!myStream) this._stopped = [];
+    const isStopped = this._stopped.some((recovery) => this._isFor(recovery, myStream.media_id));
+
+    if (myStream?.url && this._localPlaybackInitiated && !isStopped) {
       this._localPrograms = myStream.programs || [];
       const streamUrl = myStream.url;
       const drm = myStream.drm;
@@ -2533,6 +2539,7 @@ class MolotovPanel extends LitElement {
           },
         };
         this._playing = true;
+        this._stopped = [];
         // One brought back after a failure stays as it was. Another may be that
         // of an earlier choice, or of the last one, its answer lost with the link.
         if (isNext || !isSame) {
@@ -3080,6 +3087,8 @@ class MolotovPanel extends LitElement {
   }
 
   _resetLocalPlaybackState() {
+    // Home Assistant may still show it for a while, or what was looked for
+    this._stopped.push(this._recovery, this._asked);
     this._cleanupPlayer();
     this._playing = false;
     this._streamData = null;
