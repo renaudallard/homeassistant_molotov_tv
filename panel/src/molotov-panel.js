@@ -2775,7 +2775,8 @@ class MolotovPanel extends LitElement {
         console.log("[Molotov Panel] Playback ended");
         // Nothing is wrong with a picture that now stands still
         recovery.watch(player, video);
-        this._playNext(recovery.list, "local");
+        // Told twice at times, and something else may be looked for already
+        if (!this._nextRecovery) this._playNext(recovery.list, "local");
       });
 
       // Set initial volume
