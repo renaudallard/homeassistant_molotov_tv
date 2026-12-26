@@ -6,6 +6,7 @@
 import { LitElement, html, css } from "lit-element";
 import { makeAdSkip } from "./ad-skip.js";
 import { PAST_S, Recovery, behindLive } from "./recovery.js";
+import { chosenTrack, rememberTrack, trackNote } from "./tracks.js";
 
 const VERSION = "0.1.22";
 
@@ -2574,7 +2575,6 @@ class MolotovPanel extends LitElement {
       const drm = myStream.drm;
       const isNext = this._isFor(this._nextRecovery, myStream.media_id);
       const isSame = this._isFor(this._recovery, myStream.media_id);
-      const selectedTrack = myStream.selected_track;
 
       // Only reinitialize if stream changed
       if (!this._playing || this._currentStreamUrl !== streamUrl || (isNext && !isSame)) {
@@ -2582,7 +2582,6 @@ class MolotovPanel extends LitElement {
         this._streamData = {
           url: streamUrl,
           drm: drm,
-          selectedTrack: selectedTrack,
           start: myStream.start,
           title: state.attributes.media_title || "En direct",
           // What the ad break search needs, as the receiver is given it.
@@ -2765,6 +2764,9 @@ class MolotovPanel extends LitElement {
           delay: {
             liveDelay: 3,
           },
+          // What was chosen is kept by tracks.js, with its role, which these forget
+          lastMediaSettingsCachingInfo: { enabled: false },
+          saveLastMediaSettingsForCurrentStreamingSession: false,
         },
       });
 
@@ -2787,17 +2789,7 @@ class MolotovPanel extends LitElement {
       if (this._nextRecovery) recovery.hold();
       this._adSkip = makeAdSkip(this._adSkipEnv(video, player));
 
-      // Set audio language
-      const selectedTrack = this._streamData.selectedTrack;
-      let audioLang = "fr";
-      if (selectedTrack?.track_audio) {
-        audioLang = selectedTrack.track_audio;
-      }
-      player.setInitialMediaSettingsFor("audio", { lang: audioLang });
-
-      if (selectedTrack?.track_text) {
-        player.setInitialMediaSettingsFor("text", { lang: selectedTrack.track_text });
-      }
+      this._askForTracks(player);
 
       // Event listeners
       player.on(window.dashjs.MediaPlayer.events.ERROR, ({ error }) => {
@@ -2811,7 +2803,7 @@ class MolotovPanel extends LitElement {
         if (this._player === player && this._adSkip) {
           this._adSkip.load({ contentId: this._streamData.url }, this._streamData.breakSearch);
         }
-        this._enforceAudioLanguage(player, selectedTrack);
+        this._enforceAudioLanguage(player);
         this._updateTracks();
         if (!this._localMinimized) this._startProgressUpdate();
         if (isPaused) this._playerLoading = false;
@@ -3019,7 +3011,7 @@ class MolotovPanel extends LitElement {
     this._audioTracks = audioTracks.map((track, index) => ({
       index,
       lang: track.lang,
-      label: getLangName(track.lang),
+      label: getLangName(track.lang) + trackNote(track),
     }));
 
     // Find current audio track by its unique dash.js index, not language, so
@@ -3037,7 +3029,7 @@ class MolotovPanel extends LitElement {
     this._textTracks = textTracks.map((track, index) => ({
       index,
       lang: track.lang,
-      label: getLangName(track.lang),
+      label: getLangName(track.lang) + trackNote(track),
     }));
 
     // Check if text is enabled
@@ -3059,21 +3051,28 @@ class MolotovPanel extends LitElement {
     this.requestUpdate();
   }
 
-  _enforceAudioLanguage(player, selectedTrack) {
+  // Has each period of the stream begin with what was chosen last, by language
+  // then role as far as it has them.
+  _askForTracks(player) {
+    const text = chosenTrack("text");
+    player.setInitialMediaSettingsFor("audio", chosenTrack("audio") || { lang: "fr" });
+    if (text && !text.off) player.setInitialMediaSettingsFor("text", text);
+    player.updateSettings({ streaming: { text: { defaultEnabled: !text?.off } } });
+  }
+
+  // French, unless the language chosen last plays.
+  _enforceAudioLanguage(player) {
     const audioTracks = player.getTracksFor("audio");
     if (!audioTracks || audioTracks.length === 0) return;
 
     const currentTrack = player.getCurrentTrackFor("audio");
     const currentLang = currentTrack?.lang || "";
 
-    let targetLang = "fr";
-    if (selectedTrack?.track_audio) {
-      targetLang = selectedTrack.track_audio;
-    }
+    if (currentLang === chosenTrack("audio")?.lang) return;
 
-    if (currentLang !== targetLang && currentLang !== "fra" && currentLang !== "fre") {
+    if (currentLang !== "fr" && currentLang !== "fra" && currentLang !== "fre") {
       let newTrack = audioTracks.find(
-        (t) => t.lang === targetLang || t.lang === "fra" || t.lang === "fre"
+        (t) => t.lang === "fr" || t.lang === "fra" || t.lang === "fre"
       );
 
       if (!newTrack && (currentLang === "en" || currentLang === "eng" || currentLang === "qaa")) {
@@ -3291,6 +3290,8 @@ class MolotovPanel extends LitElement {
     if (tracks && tracks[index]) {
       this._player.setCurrentTrack(tracks[index]);
       this._selectedAudioIndex = index;
+      rememberTrack("audio", tracks[index]);
+      this._askForTracks(this._player);
     }
 
     this._openMenu = null;
@@ -3302,6 +3303,8 @@ class MolotovPanel extends LitElement {
     // -1 for no subtitles
     this._player.setTextTrack(index);
     this._selectedTextIndex = index;
+    rememberTrack("text", this._player.getTracksFor("text")[index]);
+    this._askForTracks(this._player);
 
     this._openMenu = null;
   }
