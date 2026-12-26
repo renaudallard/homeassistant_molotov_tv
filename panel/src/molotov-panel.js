@@ -146,6 +146,7 @@ class MolotovPanel extends LitElement {
       _expandedChannels: { type: Object },
       _channelPrograms: { type: Object },
       _loadingPrograms: { type: Object },
+      _record: { type: Object },
       _searchQuery: { type: String },
       _searchResults: { type: Array },
       _searching: { type: Boolean },
@@ -821,6 +822,15 @@ class MolotovPanel extends LitElement {
         color: var(--text-primary-color);
       }
 
+      .record-choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 8px 12px;
+        font-size: 13px;
+        color: var(--secondary-text-color);
+      }
+
       .replay-list {
         background: var(--secondary-background-color);
         padding: 8px 12px 12px 72px;
@@ -1411,6 +1421,7 @@ class MolotovPanel extends LitElement {
     this._expandedChannels = {};
     this._channelPrograms = {};
     this._loadingPrograms = {};
+    this._record = null; // see _toggleRecord
     this._searchQuery = "";
     this._searchResults = [];
     this._searching = false;
@@ -1549,6 +1560,18 @@ class MolotovPanel extends LitElement {
     return (result?.children || []).map((child) => this._parseChannel(child));
   }
 
+  // Shows these channels. What one can be replayed begins with the programme on
+  // it, and is asked for again once that has changed.
+  _setChannels(channels) {
+    const before = new Map(this._channels.map((channel) => [channel.id, channel.mediaContentId]));
+    this._channels = channels;
+    const changed = channels.filter(({ id, mediaContentId }) => before.has(id) && before.get(id) !== mediaContentId);
+    const kept = { ...this._channelPrograms };
+    for (const { id } of changed) delete kept[id];
+    this._channelPrograms = kept;
+    changed.filter(({ id }) => this._expandedChannels[id]).forEach((channel) => this._fetchChannelPrograms(channel));
+  }
+
   // Asks for the channels again without a word, when the list on screen is old:
   // the one there stays until the answer, and if there is none.
   async _renewChannels() {
@@ -1568,7 +1591,7 @@ class MolotovPanel extends LitElement {
       const channels = await this._fetchChannels(entityId);
       // Another account may have been chosen meanwhile
       if (channels.length === 0 || entityId !== this._getEntityId()) return;
-      this._channels = channels;
+      this._setChannels(channels);
       this._loading = false;
       if (this._error) {
         this._error = null;
@@ -1597,7 +1620,7 @@ class MolotovPanel extends LitElement {
       const channels = await this._fetchChannels(entityId);
       // Another account may have been chosen meanwhile
       if (entityId !== this._getEntityId()) return;
-      this._channels = channels;
+      this._setChannels(channels);
       console.log(`[Molotov Panel] Loaded ${channels.length} channels`);
 
       // Fetch cast targets using first channel
@@ -2203,6 +2226,7 @@ class MolotovPanel extends LitElement {
     this._channelPrograms = {};
     this._expandedChannels = {};
     this._loadingPrograms = {};
+    this._record = null;
     this._expandedResults = {};
     this._resultEpisodes = {};
     this._loadingEpisodes = {};
@@ -2251,9 +2275,10 @@ class MolotovPanel extends LitElement {
       });
 
       if (result && result.children) {
-        // The replays are programmes to play and series that open on their episodes
+        // What is on now from its start, when it can be, then the replays:
+        // programmes to play and series that open on their episodes
         const replays = result.children
-          .filter((item) => /^(replay|program_episodes|root)(:|$)/.test(item.media_content_id))
+          .filter((item) => /^(episode|replay|program_episodes|root)(:|$)/.test(item.media_content_id))
           .map((item) => ({ ...this._parseItem(item), channelName: channel.name }));
 
         this._channelPrograms = { ...this._channelPrograms, [channelId]: replays };
@@ -2265,6 +2290,85 @@ class MolotovPanel extends LitElement {
 
     this._loadingPrograms = { ...this._loadingPrograms, [channelId]: false };
     this.requestUpdate();
+  }
+
+  // Opens or closes what can be recorded of a programme of the guide, as the
+  // media browser offers it: the episode, its series, or no more of it.
+  async _toggleRecord(e, programId) {
+    e.stopPropagation();
+    const entityId = this._getEntityId();
+    if (!entityId || this._record?.id === programId) {
+      this._record = null;
+      return;
+    }
+
+    const record = { id: programId, choices: null };
+    this._record = record;
+    let choices = [];
+    let nothing = "Aucun enregistrement n'est proposé pour ce programme";
+    try {
+      const result = await this.hass.callWS({
+        type: "media_player/browse_media",
+        entity_id: entityId,
+        media_content_id: programId,
+        media_content_type: "program",
+      });
+      choices = (result?.children || []).filter((item) => /^record(_action)?:/.test(item.media_content_id));
+    } catch (err) {
+      console.error("[Molotov Panel] Failed to fetch what can be recorded:", err);
+      nothing = "Les choix d'enregistrement n'ont pas pu être chargés";
+    }
+    // Closed, or another one opened, meanwhile
+    if (this._record === record) this._record = { ...record, choices, nothing };
+  }
+
+  async _recordChoice(e, choice) {
+    e.stopPropagation();
+    const entityId = this._getEntityId();
+    if (!entityId) return;
+
+    // Once is enough: what it offers has changed then
+    this._record = null;
+    try {
+      await this.hass.callService("media_player", "play_media", {
+        entity_id: entityId,
+        media_content_id: choice.media_content_id,
+        media_content_type: choice.media_content_type,
+      });
+    } catch (err) {
+      // Home Assistant has shown it
+      console.error("[Molotov Panel] Recording failed:", err);
+      return;
+    }
+    // The recordings are to be read again
+    if (entityId === this._getEntityId()) {
+      this._recordings = [];
+      if (this._activeTab === "recordings") this._loadRecordings();
+    }
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", {
+        detail: { message: `C'est demandé : ${choice.title}` },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
+  _renderRecordChoices(programId) {
+    if (this._record?.id !== programId) return "";
+    const { choices, nothing } = this._record;
+    if (choices === null) return html`<div class="record-choices">Chargement...</div>`;
+    return html`
+      <div class="record-choices">
+        ${choices.length > 0
+          ? choices.map(
+              (choice) => html`
+                <button class="replay-btn" @click=${(e) => this._recordChoice(e, choice)}>${choice.title}</button>
+              `
+            )
+          : nothing}
+      </div>
+    `;
   }
 
   async _playReplay(replay) {
@@ -3585,6 +3689,7 @@ class MolotovPanel extends LitElement {
     const now = Date.now();
     const isLive = program.start <= now && program.end > now;
     const isPast = program.end <= now;
+    const programId = this._tonightToProgramId(program.mediaContentId);
 
     return html`
       <div
@@ -3607,7 +3712,19 @@ class MolotovPanel extends LitElement {
             ? html`<div class="tonight-program-description">${program.description}</div>`
             : ""}
         </div>
+        ${isPast
+          ? ""
+          : html`<button
+              class="replay-btn ${this._record?.id === programId ? "expanded" : ""}"
+              title="Enregistrer"
+              aria-label="Enregistrer"
+              @click=${(e) => this._toggleRecord(e, programId)}
+              @keydown=${(e) => e.stopPropagation()}
+            >
+              <ha-icon icon="mdi:record-rec"></ha-icon>
+            </button>`}
       </div>
+      ${this._renderRecordChoices(programId)}
     `;
   }
 
@@ -3850,6 +3967,16 @@ class MolotovPanel extends LitElement {
             </div>
           </div>
           <div class="channel-actions">
+            ${current?.end > Date.now()
+              ? html`<button
+                  class="replay-btn ${this._record?.id === channel.mediaContentId ? "expanded" : ""}"
+                  title="Enregistrer"
+                  aria-label="Enregistrer"
+                  @click=${(e) => this._toggleRecord(e, channel.mediaContentId)}
+                >
+                  <ha-icon icon="mdi:record-rec"></ha-icon>
+                </button>`
+              : ""}
             <button
               class="replay-btn ${isExpanded ? "expanded" : ""}"
               @click=${(e) => this._toggleChannelExpand(e, channel)}
@@ -3859,6 +3986,7 @@ class MolotovPanel extends LitElement {
             </button>
           </div>
         </div>
+        ${this._renderRecordChoices(channel.mediaContentId)}
         ${isExpanded
           ? html`
               <div class="replay-list">

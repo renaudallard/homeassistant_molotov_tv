@@ -347,6 +347,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             tuple[datetime, datetime | None, list[BrowseAsset], BrowseAsset | None],
         ] = {}
         self._recording_cache: tuple[datetime, list[BrowseAsset]] | None = None
+        # The guide up to midnight, as last browsed: further than the usual one.
+        self._tonight_guide: EpgData | None = None
         # The record buttons offered lately, by the key their browse item plays
         # them with, and when they were offered (see _async_record_actions).
         self._record_actions: dict[str, tuple[datetime, RecordAction]] = {}
@@ -1221,6 +1223,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 err.user_message or "Échec de la programmation de l'enregistrement"
             )
             raise HomeAssistantError(message) from err
+        finally:
+            self._recording_cache = None
         _LOGGER.info("Scheduled recording for airing %s", asset_id)
 
     async def _async_record_actions(
@@ -1389,6 +1393,17 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             NO_RECORDING,
         )
 
+    async def _async_tonight_guide(self) -> EpgData:
+        """Fetch the guide up to midnight, without a channel if it cannot be had."""
+        midnight = dt_util.now().replace(hour=23, minute=59, second=59, microsecond=0)
+        try:
+            raw = await self._api.async_get_epg(end=midnight.astimezone(dt_util.UTC))
+        except MolotovApiError as err:
+            _LOGGER.warning("Tonight EPG fetch failed: %s", err)
+            return EpgData(channels=[])
+        self._tonight_guide = parse_fubo_epg(raw)
+        return self._tonight_guide
+
     async def _async_browse_tonight_epg(self, data: EpgData) -> BrowseMedia:
         """Browse tonight's EPG (20:00-24:00) for all channels."""
         now = dt_util.now()
@@ -1411,14 +1426,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         )
 
         # Fetch EPG feed (has full schedules for ~30 channels)
-        epg_channels_by_id: dict[str, EpgChannel] = {}
-        try:
-            epg_raw = await self._api.async_get_epg(end=tonight_end_utc)
-            epg_data = parse_fubo_epg(epg_raw)
-            for ch in epg_data.channels:
-                epg_channels_by_id[ch.channel_id] = ch
-        except MolotovApiError as err:
-            _LOGGER.warning("Tonight EPG fetch failed: %s", err)
+        guide = await self._async_tonight_guide()
+        epg_channels_by_id = {ch.channel_id: ch for ch in guide.channels}
 
         # Build initial channel set from EPG + coordinator
         channels_by_id: dict[str, EpgChannel] = dict(epg_channels_by_id)
@@ -1752,6 +1761,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 channel_id = parts[1]
                 start_ts = int(parts[2])
                 program = find_program(data, channel_id, start_ts)
+                if program is None:
+                    # The panel may show it since before a restart
+                    guide = self._tonight_guide or await self._async_tonight_guide()
+                    program = find_program(guide, channel_id, start_ts)
                 if program:
                     title = program.title
                     if program.episode_title:
