@@ -3299,18 +3299,9 @@ class MolotovPanel extends LitElement {
   _selectTextTrack(index) {
     if (!this._player) return;
 
-    if (index === -1) {
-      // Disable subtitles
-      this._player.enableText(false);
-      this._selectedTextIndex = -1;
-    } else if (index >= 0 && index < this._textTracks.length) {
-      const tracks = this._player.getTracksFor("text");
-      if (tracks && tracks[index]) {
-        this._player.enableText(true);
-        this._player.setCurrentTrack(tracks[index]);
-        this._selectedTextIndex = index;
-      }
-    }
+    // -1 for no subtitles
+    this._player.setTextTrack(index);
+    this._selectedTextIndex = index;
 
     this._openMenu = null;
   }
