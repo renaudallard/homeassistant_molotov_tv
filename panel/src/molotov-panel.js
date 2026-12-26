@@ -2014,7 +2014,7 @@ class MolotovPanel extends LitElement {
   _initPlaybackFlags() {
     if (this._isLocalPlayback()) {
       this._localPlaybackInitiated = true;
-      this._localMinimized = false;
+      this._showLocalPlayer();
       this._watchPage();
     } else {
       this._castLoading = true;
@@ -3209,12 +3209,15 @@ class MolotovPanel extends LitElement {
     this._castMinimized = true;
   }
 
+  _showLocalPlayer() {
+    this._localMinimized = false;
+    // Stopped while it was minimised. One that begins starts it itself.
+    if (this._player && !this._updateInterval) this._startProgressUpdate();
+  }
+
   _expandCurrentPlayback() {
     if (this._playing && this._streamData) {
-      this._localMinimized = false;
-      if (!this._updateInterval) {
-        this._startProgressUpdate();
-      }
+      this._showLocalPlayer();
     } else if (this._castPlaying) {
       this._castMinimized = false;
     }
