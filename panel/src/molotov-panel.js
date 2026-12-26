@@ -2769,8 +2769,9 @@ class MolotovPanel extends LitElement {
         this.requestUpdate();
       });
 
-      player.on(window.dashjs.MediaPlayer.events.PLAYBACK_ENDED, () => {
-        if (this._recovery !== recovery) return;
+      player.on(window.dashjs.MediaPlayer.events.PLAYBACK_ENDED, (end) => {
+        // Of one of its periods, which another follows, or of what is gone
+        if (end?.isLast === false || this._recovery !== recovery) return;
         console.log("[Molotov Panel] Playback ended");
         // Nothing is wrong with a picture that now stands still
         recovery.watch(player, video);
