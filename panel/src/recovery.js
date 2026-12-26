@@ -30,11 +30,12 @@ export function behindLive(player) {
 }
 
 export class Recovery {
-  // For the playback of [mediaId]. [reload] asks for its stream again and says
+  // For the playback of [mediaId], with what its player [shown] and the [list]
+  // it is an episode of. [reload] asks for its stream again and says
   // whether that brought one, [waiting] tells whether it is being brought back,
   // and [giveUp] why it is not.
-  constructor({ mediaId, reload, waiting, giveUp }) {
-    Object.assign(this, { mediaId, _reload: reload, _waiting: waiting, _giveUp: giveUp });
+  constructor({ mediaId, shown, list, reload, waiting, giveUp }) {
+    Object.assign(this, { mediaId, shown, list, _reload: reload, _waiting: waiting, _giveUp: giveUp });
     // Where the player is to start, for dash.js, once anything has played: a
     // place in a film, a time of the day on a channel, NaN for its live point
     this.start = undefined;

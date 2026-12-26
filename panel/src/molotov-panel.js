@@ -129,10 +129,10 @@ class MolotovPanel extends LitElement {
       _loading: { type: Boolean },
       _error: { type: String },
       _playing: { type: Boolean },
-      _selectedChannel: { type: Object },
       _streamData: { type: Object },
       _isFullscreen: { type: Boolean },
       _playerError: { type: String },
+      _nextRecovery: { type: Object },
       _playerLoading: { type: Boolean },
       // Player state
       _localBar: { type: Object },
@@ -184,9 +184,6 @@ class MolotovPanel extends LitElement {
       // Tonight EPG
       _tonightChannels: { type: Array },
       _loadingTonight: { type: Boolean },
-      // Episode auto-play
-      _episodePlaylist: { type: Array },
-      _episodeIndex: { type: Number },
       // Entity selector for multi-account
       _selectedEntityId: { type: String },
     };
@@ -409,7 +406,6 @@ class MolotovPanel extends LitElement {
         flex-direction: column;
         gap: 8px;
       }
-
 
       .channel-logo {
         width: 48px;
@@ -1389,7 +1385,6 @@ class MolotovPanel extends LitElement {
     this._loading = true;
     this._error = null;
     this._playing = false;
-    this._selectedChannel = null;
     this._streamData = null;
     this._isFullscreen = false;
     this._playerError = null;
@@ -1467,11 +1462,9 @@ class MolotovPanel extends LitElement {
     // Tonight EPG
     this._tonightChannels = [];
     this._loadingTonight = false;
-    // Episode auto-play
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-    this._episodeParentTitle = "";
-    this._episodeIsRecording = false;
+    // What was chosen, see _choose
+    this._asked = null; // the recovery of the last choice to play here
+    this._castLists = new Map(); // the list of each episode cast from here
     // Unique session ID for local playback isolation between HA users
     this._sessionId = this._generateSessionId();
     // Entity selector for multi-account support
@@ -1890,32 +1883,9 @@ class MolotovPanel extends LitElement {
     this.requestUpdate();
   }
 
-  async _playRecordingDirectly(recording) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-
-    this._selectedChannel = {
-      name: "",
-      currentProgram: { title: recording.title },
-    };
-    this._playerError = null;
-
-    this._initPlaybackFlags();
-
-    try {
-      // Extract the base media ID from the recording (remove "recording:" prefix if present)
-      let baseMediaId = recording.mediaContentId;
-      if (baseMediaId.startsWith("recording:")) {
-        baseMediaId = baseMediaId.substring("recording:".length);
-      }
-      await this._play(entityId, `replay:${baseMediaId}`);
-    } catch (err) {
-      console.error("[Molotov Panel] Play recording failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
-    }
+  _playRecordingDirectly(recording) {
+    const mediaId = recording.mediaContentId.replace(/^recording:/, "");
+    return this._choose(`replay:${mediaId}`, { name: "", currentProgram: { title: recording.title } });
   }
 
   async _fetchRecordingEpisodes(recording) {
@@ -1952,35 +1922,17 @@ class MolotovPanel extends LitElement {
     this.requestUpdate();
   }
 
-  async _playRecordingEpisode(episode, parentTitle) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
-    this._setEpisodePlaylist(episode, parentTitle, this._recordingEpisodes, true);
-
-    this._selectedChannel = {
-      name: "",
-      currentProgram: { title: episode.title || parentTitle },
-    };
-    this._playerError = null;
-
-    this._initPlaybackFlags();
-
-    try {
-      await this._play(entityId, episode.mediaContentId);
-    } catch (err) {
-      console.error("[Molotov Panel] Play recording episode failed:", err);
-      this._onEpisodeFailed(err);
-    }
+  _playRecordingEpisode(episode, parentTitle) {
+    return this._chooseEpisode(episode, parentTitle, this._recordingEpisodes);
   }
 
-  _buildPlayMediaId(baseMediaId) {
-    if (this._selectedTarget === "local") {
+  _buildPlayMediaId(baseMediaId, target) {
+    if (target === "local") {
       return `play_local:${this._sessionId}:${baseMediaId}`;
     }
     // For cast targets, extract the encoded target and build cast media ID
     // Cast target format: cast:{encoded_target}:{base_media_id}
-    const parts = this._selectedTarget.split(":");
+    const parts = target.split(":");
     if (parts.length >= 2) {
       return `cast:${parts[1]}:${baseMediaId}`;
     }
@@ -2011,52 +1963,63 @@ class MolotovPanel extends LitElement {
     };
   }
 
-  _initPlaybackFlags() {
-    if (this._isLocalPlayback()) {
+  // Plays [mediaId] on [target]: what the viewer chose, or what follows an
+  // episode of [list]. Its player shows [shown] until the stream has a title.
+  // What plays keeps its own until this begins: it may be refused, which Home
+  // Assistant says, or its answer lost with the link while it does play.
+  async _choose(mediaId, shown, list = null, target = this._selectedTarget) {
+    const entityId = this._getEntityId();
+    if (!entityId) {
+      console.error("[Molotov Panel] No entity found");
+      return;
+    }
+
+    this._tellPlace();
+    const isLocal = target === "local";
+    const choice = isLocal ? this._makeRecovery(entityId, mediaId, { shown, list }) : {};
+    if (isLocal) {
+      // What fails meanwhile is not to come back over this
+      this._recovery?.hold();
+      this._asked = this._nextRecovery = choice;
       this._localPlaybackInitiated = true;
       this._showLocalPlayer();
       this._watchPage();
     } else {
+      this._lastCast = choice;
+      this._castLists.set(mediaId, list);
       this._castLoading = true;
     }
-  }
 
-  async _play(entityId, baseMediaId) {
-    this._tellPlace();
-    const cast = this._isLocalPlayback() ? null : {};
-    if (cast) {
-      this._lastCast = cast;
-    } else {
-      // What fails meanwhile is not to come back over this
-      this._recovery?.hold();
-    }
-    const recovery = cast ? null : this._makeRecovery(entityId, baseMediaId);
-    if (recovery) this._nextRecovery = recovery;
     try {
       await this.hass.callService("media_player", "play_media", {
         entity_id: entityId,
-        media_content_id: this._buildPlayMediaId(baseMediaId),
+        media_content_id: this._buildPlayMediaId(mediaId, target),
         media_content_type: "video",
       });
       // What plays, chosen once more, may have the same address
-      if (recovery && this._nextRecovery === recovery && this._isFor(this._recovery, baseMediaId)) this._startAgain();
+      if (this._nextRecovery === choice && this._isFor(this._recovery, mediaId)) this._startAgain();
     } catch (err) {
-      if (recovery && this._nextRecovery === recovery) {
+      console.error("[Molotov Panel] Play failed:", err);
+      if (this._nextRecovery === choice) {
         this._nextRecovery = null;
-        // What played goes on
+        // What played goes on, unless it has ended
         this._recovery?.resume();
+        if (this.shadowRoot.querySelector("video")?.ended) this._playerError = err.message || "Erreur de lecture";
       }
-      throw err;
+      // An episode was to follow a cast that is over
+      if (this._lastCast === choice && !this._castPlaying) this._resetCast();
     } finally {
       // The call lasts until the TV has been given what to play, or refuses it.
       // Another cast may have been asked for meanwhile: the banner is its own.
-      if (cast && this._lastCast === cast) this._castLoading = false;
+      if (this._lastCast === choice) this._castLoading = false;
     }
   }
 
-  _makeRecovery(entityId, mediaId) {
+  _makeRecovery(entityId, mediaId, { shown, list } = {}) {
     return new Recovery({
       mediaId,
+      shown,
+      list,
       reload: () => this._playAgain(entityId, mediaId),
       waiting: (on) => {
         this._playerLoading = on;
@@ -2214,6 +2177,7 @@ class MolotovPanel extends LitElement {
       });
     }
     this._resetLocalPlaybackState();
+    this._castLists.clear();
 
     this._selectedEntityId = e.target.value;
     localStorage.setItem("molotov_selected_entity", this._selectedEntityId);
@@ -2372,27 +2336,11 @@ class MolotovPanel extends LitElement {
     `;
   }
 
-  async _playReplay(replay) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-
-    this._selectedChannel = {
+  _playReplay(replay) {
+    return this._choose(replay.mediaContentId, {
       name: replay.channelName,
       currentProgram: { title: replay.title },
-    };
-    this._playerError = null;
-
-    this._initPlaybackFlags();
-
-    try {
-      await this._play(entityId, replay.mediaContentId);
-    } catch (err) {
-      console.error("[Molotov Panel] Play replay failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
-    }
+    });
   }
 
   _handleSearchInput(e) {
@@ -2520,43 +2468,30 @@ class MolotovPanel extends LitElement {
     this.requestUpdate();
   }
 
-  _setEpisodePlaylist(episode, parentTitle, episodeMaps, isRecording) {
-    // Or in the list being played, which a new search has closed
-    for (const episodes of [...Object.values(episodeMaps), this._episodePlaylist]) {
-      const idx = episodes.findIndex(ep => ep.mediaContentId === episode.mediaContentId);
-      if (idx !== -1) {
-        this._episodePlaylist = episodes;
-        this._episodeIndex = idx;
-        this._episodeParentTitle = parentTitle;
-        this._episodeIsRecording = isRecording;
-        return;
-      }
-    }
-    // Not found in any list — no auto-play
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
+  // [parents] has the lists shown, by what they are the episodes of.
+  _chooseEpisode(episode, parentTitle, parents) {
+    const isIt = (other) => other.mediaContentId === episode.mediaContentId;
+    const episodes = Object.values(parents).find((list) => list.some(isIt)) ?? [episode];
+    return this._playFrom({ episodes, index: episodes.findIndex(isIt), parentTitle }, this._selectedTarget);
   }
 
-  async _playEpisode(episode, parentTitle) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
+  _playFrom(list, target) {
+    const { title, mediaContentId } = list.episodes[list.index];
+    const shown = { name: "", currentProgram: { title: title || list.parentTitle } };
+    return this._choose(mediaContentId, shown, list, target);
+  }
 
-    this._setEpisodePlaylist(episode, parentTitle, this._resultEpisodes, false);
+  // Plays what follows the episode of [list] that ended on [target], there too.
+  // False if nothing does.
+  _playNext(list, target) {
+    const index = list ? nextEpisodeIndex(list.episodes, list.index) : -1;
+    if (!list?.episodes[index]) return false;
+    this._playFrom({ ...list, index }, target);
+    return true;
+  }
 
-    this._selectedChannel = {
-      name: "",
-      currentProgram: { title: episode.title || parentTitle },
-    };
-    this._playerError = null;
-
-    this._initPlaybackFlags();
-
-    try {
-      await this._play(entityId, episode.mediaContentId);
-    } catch (err) {
-      console.error("[Molotov Panel] Play episode failed:", err);
-      this._onEpisodeFailed(err);
-    }
+  _playEpisode(episode, parentTitle) {
+    return this._chooseEpisode(episode, parentTitle, this._resultEpisodes);
   }
 
   _syncWithEntity() {
@@ -2597,10 +2532,11 @@ class MolotovPanel extends LitElement {
         };
         this._playing = true;
         // One brought back after a failure stays as it was. Another may be that
-        // of an earlier choice, or of one whose answer was lost with the link.
+        // of an earlier choice, or of the last one, its answer lost with the link.
         if (isNext || !isSame) {
           this._recovery?.drop();
-          this._recovery = isNext ? this._nextRecovery : this._makeRecovery(entityId, myStream.media_id);
+          const isAsked = this._isFor(this._asked, myStream.media_id);
+          this._recovery = isAsked ? this._asked : this._makeRecovery(entityId, myStream.media_id);
           if (isNext) this._nextRecovery = null;
           this._localMinimized = false;
         }
@@ -2663,9 +2599,8 @@ class MolotovPanel extends LitElement {
       // the playback state (incl. the loading banner) it set up instead of
       // tearing it down.
       this._castPlaying = false;
-      const episode = this._episodePlaylist[this._episodeIndex];
-      const finished = episode && state.attributes.cast_finished === episode.mediaContentId;
-      if (!finished || !this._onPlaybackEnded()) this._resetCast();
+      const list = this._castLists.get(state.attributes.cast_finished);
+      if (!this._playNext(list, this._selectedTarget)) this._resetCast();
     }
   }
 
@@ -2680,33 +2615,8 @@ class MolotovPanel extends LitElement {
     this._stopCastProgressUpdate();
   }
 
-  _onEpisodeFailed(err) {
-    this._playerError = err.message || "Erreur de lecture";
-    // The next episode was to follow a cast that is over.
-    if (!this._castPlaying) this._resetCast();
-  }
-
-  async _playChannel(channel) {
-    const entityId = this._getEntityId();
-
-    if (!entityId) {
-      console.error("[Molotov Panel] No entity found");
-      return;
-    }
-
-    this._selectedChannel = channel;
-    this._playerError = null;
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-
-    this._initPlaybackFlags();
-
-    try {
-      await this._play(entityId, onAirId(channel.mediaContentId));
-    } catch (err) {
-      console.error("[Molotov Panel] Play failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
-    }
+  _playChannel(channel) {
+    return this._choose(onAirId(channel.mediaContentId), channel);
   }
 
   async _initDashPlayer() {
@@ -2839,14 +2749,17 @@ class MolotovPanel extends LitElement {
 
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_PLAYING, () => {
         this._paused = false;
+        // It was that of the next episode, and this one is watched again
+        if (!recovery.failing) this._playerError = null;
         this.requestUpdate();
       });
 
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_ENDED, () => {
+        if (this._recovery !== recovery) return;
         console.log("[Molotov Panel] Playback ended");
         // Nothing is wrong with a picture that now stands still
-        if (this._player === player) recovery.watch(player, video);
-        this._onPlaybackEnded();
+        recovery.watch(player, video);
+        this._playNext(recovery.list, "local");
       });
 
       // Set initial volume
@@ -3162,37 +3075,9 @@ class MolotovPanel extends LitElement {
     this._cleanupPlayer();
     this._playing = false;
     this._streamData = null;
-    this._selectedChannel = null;
     this._currentStreamUrl = null;
     this._localPlaybackInitiated = false;
     this._localMinimized = false;
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-  }
-
-  _onPlaybackEnded() {
-    // Returns true when a next episode was started, so callers can skip
-    // tearing down the playback state that the new playback just set up.
-    if (this._episodePlaylist.length === 0 || this._episodeIndex < 0) return false;
-
-    const nextIndex = nextEpisodeIndex(this._episodePlaylist, this._episodeIndex);
-    if (nextIndex < 0) {
-      // Last episode — clear playlist
-      this._episodePlaylist = [];
-      this._episodeIndex = -1;
-      return false;
-    }
-
-    const nextEpisode = this._episodePlaylist[nextIndex];
-    this._episodeIndex = nextIndex;
-    console.log(`[Molotov Panel] Auto-playing next episode: ${nextEpisode.title}`);
-
-    if (this._episodeIsRecording) {
-      this._playRecordingEpisode(nextEpisode, this._episodeParentTitle);
-    } else {
-      this._playEpisode(nextEpisode, this._episodeParentTitle);
-    }
-    return true;
   }
 
   _goBackFromPlayer() {
@@ -3744,32 +3629,15 @@ class MolotovPanel extends LitElement {
     return `program:${parts[1]}:${parts[4]}:${parts[5]}`;
   }
 
-  async _playTonightProgram(program, channel) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
-
-    const programMediaId = this._tonightToProgramId(program.mediaContentId);
-
-    this._selectedChannel = {
+  _playTonightProgram(program, channel) {
+    const mediaContentId = this._tonightToProgramId(program.mediaContentId);
+    return this._choose(mediaContentId, {
       id: channel.id,
       name: channel.name,
       thumbnail: channel.thumbnail,
-      mediaContentId: programMediaId,
+      mediaContentId,
       currentProgram: { title: program.title },
-    };
-    this._playerError = null;
-
-    this._initPlaybackFlags();
-
-    try {
-      await this._play(entityId, programMediaId);
-    } catch (err) {
-      console.error("[Molotov Panel] Play tonight program failed:", err);
-      this._playerError = err.message || "Erreur de lecture";
-    }
+    });
   }
 
   _renderRecordingItem(recording) {
@@ -4064,6 +3932,7 @@ class MolotovPanel extends LitElement {
   }
 
   _renderPlayer() {
+    const shown = this._recovery?.shown;
     const audio = this._audioTracks.map(({ index, label }) => ({
       label,
       selected: index === this._selectedAudioIndex,
@@ -4103,7 +3972,7 @@ class MolotovPanel extends LitElement {
                 </div>`
               : ""}
 
-            ${this._playerError
+            ${this._playerError && !this._nextRecovery
               ? html`<div class="player-error">${this._playerError}</div>`
               : ""}
 
@@ -4181,10 +4050,10 @@ class MolotovPanel extends LitElement {
 
         <div class="player-info">
           <div class="now-playing-title">
-            ${this._selectedChannel?.name || (this._localBar.live ? "En direct" : "")}
+            ${shown?.name || (this._localBar.live ? "En direct" : "")}
           </div>
           <div class="now-playing-program">
-            ${this._streamData?.title || this._selectedChannel?.currentProgram?.title || ""}
+            ${this._streamData?.title || shown?.currentProgram?.title || ""}
           </div>
         </div>
       </div>
@@ -4389,8 +4258,6 @@ class MolotovPanel extends LitElement {
     }
 
     this._resetCast();
-    this._episodePlaylist = [];
-    this._episodeIndex = -1;
   }
 
   async _toggleCastPlayPause() {
