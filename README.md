@@ -87,6 +87,7 @@ Cliquez sur **Configurer** sur l'entrée de l'intégration pour accéder aux par
     *   **Recherche :** Utilisez la barre de recherche du navigateur de médias ou le clavier virtuel du dossier **Recherche** pour trouver du contenu.
     *   **En direct :** Voir les programmes en cours de diffusion.
     *   **Chaînes :** Parcourir la liste de toutes les chaînes.
+    *   **Continuer à regarder :** Reprendre ce que vous avez commencé, sur n'importe quel appareil, du plus récent au plus ancien.
     *   **Enregistrements :** Accéder à vos enregistrements, rangés par émission.
 4.  Cliquez sur un programme pour voir les détails et les options de lecture.
 
@@ -98,7 +99,7 @@ Une entité `text.molotov_tv_recherche` (ou similaire selon le nom de votre conf
 
 ### Panneau latéral Molotov TV
 L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre latérale de Home Assistant. Ce panneau offre :
-*   **Onglet Direct :** Liste des chaînes avec le programme en cours et les horaires (EPG).
+*   **Onglet Direct :** Liste des chaînes avec le programme en cours et les horaires (EPG). Au-dessus, une rangée **Continuer à regarder** montre ce que vous avez commencé, sur n'importe quel appareil ; un clic le reprend où vous l'avez laissé. Elle n'apparaît pas quand il n'y a rien à reprendre.
 *   **Onglet Ce soir :** Guide des programmes de la soirée par chaîne avec indicateur de direct. Affiche les programmes commençant entre 20h et minuit, ainsi que ceux commençant avant 20h s'ils se terminent après 21h. En journée, affiche les ~30 chaînes couvertes par l'EPG. Pendant le prime time (à partir de 20h), les programmes en cours de toutes les chaînes abonnées s'ajoutent automatiquement.
 *   **Onglet Enregistrements :** Vos enregistrements, rangés par émission comme dans « Mes vidéos » : une émission s'ouvre sur ses épisodes enregistrés, un enregistrement seul se lit directement.
 *   **Replay par chaîne :** Cliquez sur le bouton "Replay" d'une chaîne pour voir et lire les programmes disponibles en replay ; une série s'ouvre sur ses épisodes.

@@ -112,6 +112,7 @@ class MolotovPanel extends LitElement {
       narrow: { type: Boolean },
       panel: { type: Object },
       _channels: { type: Array },
+      _continue: { type: Array },
       _loading: { type: Boolean },
       _error: { type: String },
       _playing: { type: Boolean },
@@ -824,6 +825,43 @@ class MolotovPanel extends LitElement {
         color: var(--text-primary-color);
       }
 
+      .continue-title {
+        margin: 0 0 8px;
+        font-size: 16px;
+        font-weight: 500;
+      }
+
+      .continue-row {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 16px;
+        padding-bottom: 8px;
+        overflow-x: auto;
+      }
+
+      .continue-card {
+        flex: 0 0 160px;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 6px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+
+      .continue-card img {
+        width: 160px;
+        height: 90px;
+        object-fit: cover;
+        border-radius: 6px;
+      }
+
+      .continue-card span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
       .replay-thumb {
         width: 60px;
         height: 34px;
@@ -1313,6 +1351,7 @@ class MolotovPanel extends LitElement {
     this._boundOnFullscreenChange = this._onFullscreenChange.bind(this);
     this._boundOnDocumentClick = this._onDocumentClick.bind(this);
     this._channels = [];
+    this._continue = [];
     this._loading = true;
     this._error = null;
     this._playing = false;
@@ -1470,6 +1509,7 @@ class MolotovPanel extends LitElement {
   }
 
   async _loadChannels() {
+    this._loadContinue();
     this._loading = true;
     this._error = null;
 
@@ -1508,6 +1548,26 @@ class MolotovPanel extends LitElement {
       this._error = err.message || "Erreur lors du chargement des chaines";
       this._loading = false;
     }
+  }
+
+  // What was begun on any device: a row over the channels, not there when empty.
+  async _loadContinue() {
+    const entityId = this._getEntityId();
+    if (!entityId) return;
+    let items = [];
+    try {
+      const result = await this.hass.callWS({
+        type: "media_player/browse_media",
+        entity_id: entityId,
+        media_content_id: "continue_watching",
+        media_content_type: "directory",
+      });
+      items = (result?.children || []).map((child) => this._parseItem(child));
+    } catch (err) {
+      console.warn("[Molotov Panel] Failed to load what to continue:", err);
+    }
+    // Another account may have been chosen meanwhile
+    if (entityId === this._getEntityId()) this._continue = items.filter((item) => !item.isDead);
   }
 
   async _fetchCastTargets(entityId, sampleMediaId) {
@@ -1552,6 +1612,7 @@ class MolotovPanel extends LitElement {
 
   _switchTab(tab) {
     this._activeTab = tab;
+    if (tab === "live") this._loadContinue();
     if (tab === "recordings" && this._recordings.length === 0) {
       this._loadRecordings();
     }
@@ -2006,6 +2067,7 @@ class MolotovPanel extends LitElement {
     localStorage.setItem("molotov_selected_entity", this._selectedEntityId);
     this._hasLoadedChannels = false;
     this._channels = [];
+    this._continue = [];
     this._recordings = [];
     this._tonightChannels = [];
     // Clear cached per-account browse state so stale data from the previous
@@ -3217,10 +3279,37 @@ class MolotovPanel extends LitElement {
               </div>
             `
           : html`
+              ${this._renderContinue()}
               <div class="channel-list">
                 ${this._channels.map((channel) => this._renderChannelItem(channel))}
               </div>
             `}
+      </div>
+    `;
+  }
+
+  _renderContinue() {
+    if (this._continue.length === 0) return "";
+    return html`
+      <h2 class="continue-title">Continuer à regarder</h2>
+      <div class="continue-row">
+        ${this._continue.map(
+          (item) => html`
+            <div
+              class="continue-card"
+              role="button"
+              tabindex="0"
+              title=${item.title}
+              @click=${() => this._playReplay(item)}
+              @keydown=${(e) => this._activateOnKey(e, () => this._playReplay(item))}
+            >
+              ${item.thumbnail
+                ? html`<img src=${item.thumbnail} alt="" loading="lazy" @load=${(e) => (e.target.style.visibility = "")} @error=${(e) => (e.target.style.visibility = "hidden")} />`
+                : ""}
+              <span>${item.title}</span>
+            </div>
+          `
+        )}
       </div>
     `;
   }

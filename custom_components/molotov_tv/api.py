@@ -626,6 +626,12 @@ class MolotovApi:
             offset = next_offset
         return {"response": entries}
 
+    async def async_get_continue_watching(self) -> dict[str, Any]:
+        """Fetch what was begun on any device, the last watched first."""
+
+        await self.async_ensure_logged_in()
+        return await self._request("GET", "continue-watching/topshelf/v1", auth=True)
+
     # --- Recordings (DVR) -----------------------------------------------
 
     async def async_get_recordings(self) -> dict[str, Any]:

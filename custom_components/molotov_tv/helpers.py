@@ -703,6 +703,48 @@ def parse_papi_recordings(data: Any, api: MolotovApi) -> list[BrowseAsset]:
     return assets
 
 
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _as_text(value: Any) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def parse_continue_watching(data: Any, api: MolotovApi) -> list[BrowseAsset]:
+    """Parse "Continuer à regarder": what was begun, and the episodes that follow."""
+    assets: list[BrowseAsset] = []
+    for entry in _as_list(_as_dict(data).get("response")):
+        content = _as_dict(_as_dict(entry).get("data"))
+        program = _as_dict(content.get("program"))
+        video = _as_dict(next(iter(_as_list(content.get("assets"))), None))
+        asset_id = _as_text(video.get("assetId"))
+        episode = _as_text(program.get("title"))
+        title = _as_text(program.get("heading")) or episode
+        if not asset_id or not title:
+            continue
+        kind = "program"
+        if asset_id.startswith("LIVE_"):
+            # An airing: one that was begun is the user's recording of it
+            if not _as_dict(video.get("userProperties")).get("lastOffset"):
+                continue
+            kind = "recording"
+        assets.append(
+            BrowseAsset(
+                title=title,
+                episode_title=episode if episode != title else None,
+                description=_as_text(program.get("shortDescription")),
+                asset_url=api.build_asset_url(kind, asset_id),
+                asset_type="vod",
+                program_id=asset_id,
+                episode_id=asset_id,
+                thumbnail=_as_text(program.get("horizontalImage"))
+                or _as_text(program.get("verticalImage")),
+            )
+        )
+    return assets
+
+
 def _parse_papi_recording(component: Any, api: MolotovApi) -> BrowseAsset | None:
     if not isinstance(component, dict):
         return None

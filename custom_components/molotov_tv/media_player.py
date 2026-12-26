@@ -66,6 +66,7 @@ from .api import MolotovApi, MolotovApiError
 from .browse import (
     asset_browse_child,
     async_fetch_channel_catch_up,
+    async_fetch_continue_watching,
     async_fetch_credits_start,
     async_fetch_program_episodes,
     async_fetch_recordings,
@@ -134,6 +135,7 @@ from .const import (
     MEDIA_CAST_PREFIX,
     MEDIA_CHANNEL_PREFIX,
     MEDIA_CHANNELS,
+    MEDIA_CONTINUE,
     MEDIA_EPISODE_PREFIX,
     MEDIA_LIVE_PREFIX,
     MEDIA_NOW_PLAYING,
@@ -788,6 +790,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         if media_content_id == MEDIA_RECORDINGS:
             return await self._async_browse_recordings()
+
+        if media_content_id == MEDIA_CONTINUE:
+            return build_assets_browse(
+                "Continuer à regarder",
+                MEDIA_CONTINUE,
+                MEDIA_REPLAY_PREFIX,
+                await async_fetch_continue_watching(self._api),
+                "Rien à continuer",
+            )
 
         if media_content_id == MEDIA_TONIGHT_EPG:
             return await self._async_browse_tonight_epg(data)

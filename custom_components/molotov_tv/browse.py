@@ -41,6 +41,7 @@ from .api import MolotovApi, MolotovApiError
 from .const import (
     MEDIA_CHANNEL_PREFIX,
     MEDIA_CHANNELS,
+    MEDIA_CONTINUE,
     MEDIA_EPISODE_PREFIX,
     MEDIA_LIVE_PREFIX,
     MEDIA_NOW_PLAYING,
@@ -55,6 +56,7 @@ from .const import (
 from .helpers import (
     encode_asset_payload,
     find_on_demand_copy,
+    parse_continue_watching,
     parse_papi_channel_replays,
     parse_papi_credits_start,
     parse_papi_episodes,
@@ -99,6 +101,14 @@ def build_root_browse() -> BrowseMedia:
                 title="Chaînes",
                 media_class=MediaClass.DIRECTORY,
                 media_content_id=MEDIA_CHANNELS,
+                media_content_type="directory",
+                can_play=False,
+                can_expand=True,
+            ),
+            BrowseMedia(
+                title="Continuer à regarder",
+                media_class=MediaClass.DIRECTORY,
+                media_content_id=MEDIA_CONTINUE,
                 media_content_type="directory",
                 can_play=False,
                 can_expand=True,
@@ -507,6 +517,16 @@ async def async_fetch_recordings(
     assets = parse_papi_recordings(data, api)
     _LOGGER.debug("Found %d recordings", len(assets))
     return assets
+
+
+async def async_fetch_continue_watching(api: MolotovApi) -> list[BrowseAsset]:
+    """Fetch what was begun on any device."""
+    try:
+        data = await api.async_get_continue_watching()
+    except MolotovApiError as err:
+        _LOGGER.warning("Failed to fetch what to continue watching: %s", err)
+        return []
+    return parse_continue_watching(data, api)
 
 
 async def async_fetch_credits_start(api: MolotovApi, asset_url: str) -> int | None:
