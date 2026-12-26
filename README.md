@@ -114,7 +114,7 @@ L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre l
 *   **Mode plein écran :** Utilisez le bouton plein écran pour une expérience immersive (la barre latérale se masque automatiquement).
 *   **Navigation libre :** Vous pouvez naviguer dans Home Assistant pendant une lecture sur Chromecast, elle continue. Une lecture locale s'arrête quand vous quittez le panneau.
 *   **Lecture locale + Chromecast :** La lecture locale et le casting sur Chromecast fonctionnent simultanément et indépendamment. Arrêter la lecture locale ne coupe pas le Chromecast et inversement.
-*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements, replays d'une chaîne ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent : celui diffusé ou enregistré après lui, ou le numéro suivant quand la série est rangée par numéros, puis la saison suivante, mais pas quand un cast est arrêté ou perdu avant la fin.
+*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements, replays d'une chaîne ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent, dans le panneau ou sur le Chromecast où passait celui-ci : celui diffusé ou enregistré après lui, ou le numéro suivant quand la série est rangée par numéros, puis la saison suivante, mais pas quand un cast est arrêté ou perdu avant la fin.
 
 ### Multi-utilisateurs
 La lecture locale est isolée par session de navigateur grâce à un identifiant de session unique :

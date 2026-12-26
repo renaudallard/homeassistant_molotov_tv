@@ -1465,6 +1465,7 @@ class MolotovPanel extends LitElement {
     // What was chosen, see _choose
     this._asked = null; // the recovery of the last choice to play here
     this._castLists = new Map(); // the list of each episode cast from here
+    this._castEnded = null; // what a cast played to its end last, and where
     // Unique session ID for local playback isolation between HA users
     this._sessionId = this._generateSessionId();
     // Entity selector for multi-account support
@@ -2557,6 +2558,13 @@ class MolotovPanel extends LitElement {
       this._localMinimized = false;
     }
 
+    // An episode that a TV played to its end, not one stopped or lost
+    const { cast_finished: finished, cast_finished_on: host } = state.attributes;
+    const ended = finished ? `${host} ${finished}` : null;
+    const isNews = ended && ended !== this._castEnded;
+    this._castEnded = ended;
+    const isFollowed = isNews && this._playNext(this._castLists.get(finished), `cast:${encodeURIComponent(host)}`);
+
     // Track cast playback independently
     if (state.attributes.active_casts && Object.keys(state.attributes.active_casts).length > 0) {
       const activeCasts = state.attributes.active_casts;
@@ -2594,13 +2602,11 @@ class MolotovPanel extends LitElement {
       this._castIsLive = state.attributes.is_live || false;
       if (moved) this._updateCastProgress();
     } else if (this._castPlaying) {
-      // No active casts but we were casting: the next episode follows one played
-      // to its end, not a cast that was stopped or lost. If it started, keep
+      // No active casts but we were casting. If the next episode follows, keep
       // the playback state (incl. the loading banner) it set up instead of
       // tearing it down.
       this._castPlaying = false;
-      const list = this._castLists.get(state.attributes.cast_finished);
-      if (!this._playNext(list, this._selectedTarget)) this._resetCast();
+      if (!isFollowed) this._resetCast();
     }
   }
 

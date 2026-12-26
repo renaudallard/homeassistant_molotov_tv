@@ -366,7 +366,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # scheduled onto the loop become no-ops.
         self._removed = False
         # What the last cast played, when it played it to its end.
-        self._cast_finished: str | None = None
+        # What a cast played to its end last, and on which host
+        self._cast_finished: tuple[str, str] | None = None
 
     @property
     def _focused_session(self) -> CastSessionState | None:
@@ -517,7 +518,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """End [session] and clean up, unless it is over or replaced already.
 
         [finished] when it played to its end, which the panel follows with the
-        next episode.
+        next episode, unless something else is being cast there or stops it.
         """
         host = session.host
         if self._cast_sessions.get(host) is not session:
@@ -531,7 +532,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         # Removed before the position is written: a new cast may come meanwhile
         del self._cast_sessions[host]
-        self._cast_finished = session.content_id if finished else None
+        turn = self._cast_turns.get(host)
+        is_taken = turn is not None and turn.locked()
+        self._cast_finished = None
+        if finished and session.content_id and not is_taken:
+            self._cast_finished = (session.content_id, host)
         if session.stream_id:
             self._get_active_streams().discard(session.stream_id)
         _close_connection(session)
@@ -753,8 +758,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                         attrs["cast_error"] = session.error
                     if session.is_live:
                         attrs["is_live"] = True
-        elif self._cast_finished:
-            attrs["cast_finished"] = self._cast_finished
+        if self._cast_finished:
+            attrs["cast_finished"], attrs["cast_finished_on"] = self._cast_finished
 
         return attrs
 
