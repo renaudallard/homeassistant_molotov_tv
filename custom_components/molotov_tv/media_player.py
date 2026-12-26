@@ -2414,8 +2414,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             self.async_write_ha_state()
 
     async def async_turn_off(self) -> None:
-        """Turn off (stop) the active cast."""
+        """Stop the active cast, and all that the panel plays."""
         await self.async_media_stop()
+        self._async_stop_local_stream()
 
     def _build_cast_request(self, media_id: str) -> tuple[str, str | None, bool]:
         now = dt_util.utcnow()
