@@ -175,7 +175,7 @@ from .helpers import (
     split_manual_target,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
-from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE, async_has_page
+from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE
 from .playhead import PlaceTeller, choose_start, is_backend_url, read_playhead
 from .storage import ResumePositionStore
 
@@ -355,6 +355,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._active_cast_target: str | None = None  # Focused cast
         # Per-session local streams (session_id → asset_data)
         self._local_streams: dict[str, LocalStream] = {}
+        # What each page last asked to play, while its stream is looked for
+        self._local_asks: dict[str, object] = {}
         # Held by host while a cast starts or stops: the next waits its turn.
         self._cast_turns: dict[str, asyncio.Lock] = {}
         # Set once the entity is being removed so late cast-thread callbacks
@@ -1057,7 +1059,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Play media in the panel's page of [session_id] by resolving stream URL."""
         # Acquire stream slot before starting playback
         self._acquire_stream_slot(session_id)
-        had_page = async_has_page(self.hass, session_id)
+        ask = self._local_asks[session_id] = object()
 
         try:
             asset_url, title, is_live = self._build_cast_request(media_id)
@@ -1073,9 +1075,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
             start = await self._async_resume_position(media_id, content)
             # Nothing waits from here until the stream is noted
-            if had_page and not async_has_page(self.hass, session_id):
+            if self._local_asks.get(session_id) is not ask:
                 _LOGGER.debug(
-                    "Page %s left before its stream was found", session_id[:8]
+                    "Page %s left, stopped or chose something else before its "
+                    "stream was found",
+                    session_id[:8],
                 )
                 return
 
@@ -1115,6 +1119,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
 
         except MolotovApiError as err:
+            if self._local_asks.get(session_id) is not ask:
+                _LOGGER.debug("Failed, but no longer asked for: %s", err)
+                return
             if not self._local_streams and not self._cast_sessions:
                 self._attr_state = MediaPlayerState.IDLE
             _LOGGER.debug(
@@ -1125,7 +1132,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             message = err.user_message or str(err)
             raise HomeAssistantError(f"Échec de lecture: {message}") from err
         finally:
-            if not self._local_streams.get(session_id):
+            if self._local_asks.get(session_id) is ask:
+                del self._local_asks[session_id]
+            if (
+                session_id not in self._local_streams
+                and session_id not in self._local_asks
+            ):
                 self._release_stream_slot(session_id)
 
     @callback
@@ -1154,12 +1166,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         """Stop local stream(s) without affecting cast sessions."""
         if session_id:
             # Stop specific session
+            self._local_asks.pop(session_id, None)
             if session_id not in self._local_streams:
                 return
             del self._local_streams[session_id]
             self._release_stream_slot(session_id)
         else:
             # Stop all local streams
+            self._local_asks.clear()
             if not self._local_streams:
                 return
             for sid in list(self._local_streams):
@@ -2290,13 +2304,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             await self._async_in_turn(host, stop)
 
         # Also stop all local streams if present
-        if self._local_streams:
-            for sid in list(self._local_streams):
-                self._release_stream_slot(sid)
-            self._local_streams.clear()
-            if not self._cast_sessions:
-                self._attr_state = MediaPlayerState.IDLE
-            self.async_write_ha_state()
+        self._async_stop_local_stream()
 
     async def _async_stop_session(self, session: CastSessionState) -> None:
         """Stop what [session] plays and end it."""

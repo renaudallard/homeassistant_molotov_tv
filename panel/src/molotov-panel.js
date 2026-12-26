@@ -2103,10 +2103,11 @@ class MolotovPanel extends LitElement {
   }
 
   _handleEntityChange(e) {
-    // Release any local stream on the previous entity before switching so its
-    // stream slot is not orphaned, then reset playback state.
+    // Release any local stream on the previous entity before switching, one it
+    // still looks for included, so its stream slot is not orphaned, then reset
+    // playback state.
     const previousEntityId = this._getEntityId();
-    if (this._playing && previousEntityId && this.hass) {
+    if (this._localPlaybackInitiated && previousEntityId && this.hass) {
       this._tellPlace();
       this.hass.callService("media_player", "play_media", {
         entity_id: previousEntityId,
