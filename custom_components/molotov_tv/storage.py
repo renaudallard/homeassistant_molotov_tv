@@ -126,8 +126,7 @@ class ResumePositionStore:
                 duration,
                 content_id,
             )
-            # Clear any existing position since they finished
-            await self.async_clear_position(content_id)
+            await self.async_mark_finished(content_id)
             return
 
         self._data[content_id] = {
@@ -146,10 +145,23 @@ class ResumePositionStore:
             title,
         )
 
+    async def async_mark_finished(self, content_id: str) -> None:
+        """Note that content was watched to its end, to start over next time.
+
+        Molotov may keep an older place in it, which must not bring it back.
+        """
+        self._data[_what_plays(content_id)] = {
+            "position": 0,
+            "finished": True,
+            "saved_at": dt_util.utcnow().isoformat(),
+        }
+        await self._async_save()
+
     async def async_get_position(self, content_id: str) -> dict[str, Any] | None:
         """Get saved position for content.
 
-        Returns dict with 'position', 'duration', 'title', 'saved_at' or None.
+        Returns dict with 'position', 'duration', 'title', 'saved_at', or
+        'finished' for what was watched to its end, or None.
         """
         if not content_id:
             return None

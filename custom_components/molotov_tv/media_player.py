@@ -38,8 +38,8 @@ from collections.abc import Awaitable, Callable
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
-from urllib.parse import parse_qs, quote, unquote, urlparse
+from typing import Any, NamedTuple
+from urllib.parse import parse_qs, quote, unquote
 
 from homeassistant.components.media_player import (
     BrowseMedia,
@@ -174,6 +174,7 @@ from .helpers import (
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
 from .pages import SIGNAL_PAGE_LOST, async_has_page
+from .playhead import choose_start, is_backend_url, read_playhead
 from .storage import ResumePositionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -182,6 +183,17 @@ ASSET_CACHE_TTL = timedelta(minutes=5)
 CAST_DISCOVERY_TTL = timedelta(seconds=30)
 SEARCH_CACHE_TTL = timedelta(minutes=10)
 NO_RECORDING = "Aucun enregistrement disponible"
+
+
+class Content(NamedTuple):
+    """What is played on a Chromecast."""
+
+    title: str | None
+    is_live: bool
+    custom_data: dict[str, Any]
+    # The playback answer, and when the credits start (s)
+    asset_data: dict[str, Any]
+    credits_sec: int | None
 
 
 @dataclass
@@ -282,17 +294,6 @@ LOCAL_MEDIA_ID = "_media_id"
 
 # How long a record button offered in the browser stays playable.
 RECORD_ACTION_TTL = timedelta(minutes=30)
-
-
-def _is_backend_url(url: str) -> bool:
-    """Whether [url] is an https address of the backend, fubo.tv or molotov.tv."""
-
-    parts = urlparse(url)
-    host = (parts.hostname or "").lower()
-    return parts.scheme == "https" and any(
-        host == domain or host.endswith("." + domain)
-        for domain in ("fubo.tv", "molotov.tv")
-    )
 
 
 class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayerEntity):
@@ -530,7 +531,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._attr_state = MediaPlayerState.IDLE
 
         if finished and session.content_id:
-            await self._resume_store.async_clear_position(session.content_id)
+            await self._resume_store.async_mark_finished(session.content_id)
         else:
             await self._async_save_position(session, position)
 
@@ -550,14 +551,14 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
 
     async def _async_resume_position(
-        self, media_id: str, is_live: bool
+        self, media_id: str, content: Content
     ) -> float | None:
         """Where [media_id] was left, None to play it from its start."""
         payload = decode_asset_payload_from_media_id(media_id) or {}
-        if is_live or payload.get("from_start"):
+        if content.is_live or payload.get("from_start"):
             return None
         saved = await self._resume_store.async_get_position(media_id) or {}
-        return saved.get("position") or None
+        return choose_start(saved, content.asset_data, content.credits_sec)
 
     async def _async_start_health_monitor_for(self, session: CastSessionState) -> None:
         """Start periodic cast health monitoring for a session."""
@@ -980,7 +981,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return False
 
         try:
-            title, is_live, custom_data = await self._async_cast_content(media_id)
+            content = await self._async_cast_content(media_id)
+            title, is_live, custom_data = content[:3]
 
             _LOGGER.debug(
                 "Attempting quick switch to %s on %s",
@@ -992,7 +994,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             # Before the load, whose status clears it, and before the place to
             # start from is read: the same film may be cast again.
             await self._async_save_position(session, session.position_reached())
-            start = await self._async_resume_position(media_id, is_live)
+            start = await self._async_resume_position(media_id, content)
 
             success = await async_cast_switch_media(
                 self.hass,
@@ -1009,7 +1011,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.title = title
                 session.content_id = media_id
                 session.is_live = is_live
-                session.credits_sec = custom_data.get("credits_sec")
+                session.credits_sec = content.credits_sec
                 session.position = start or 0.0
                 session.duration = None
                 session.position_updated_at = None
@@ -1177,7 +1179,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         found: list[tuple[str, RecordAction]] = []
         for action in parse_record_actions(page):
             # Sent with the session's token: only to the backend's own hosts.
-            if not _is_backend_url(action.url):
+            if not is_backend_url(action.url):
                 continue
             key = hashlib.sha256(
                 json.dumps([action.url, action.payload], sort_keys=True).encode()
@@ -1975,10 +1977,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if self._removed:
             raise MolotovCastError("Molotov TV was reloaded during the cast")
 
-    async def _async_cast_content(
-        self, media_id: str
-    ) -> tuple[str | None, bool, dict[str, Any]]:
-        """Return the title of [media_id], whether it is live, and its custom data.
+    async def _async_cast_content(self, media_id: str) -> Content:
+        """Return what [media_id] plays.
 
         The stream and its DRM are resolved here, as the receiver has no session
         of its own: the custom data tells it all it needs.
@@ -2001,7 +2001,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             # endpoint, which would corrupt Fubo's final DRMtoday URL.
         custom_data.update(self._playhead_custom_data(asset_data, credits_sec))
         custom_data.update(self._break_custom_data(asset_ref, asset_data))
-        return title, is_live, custom_data
+        return Content(title, is_live, custom_data, asset_data, credits_sec)
 
     async def _async_cast_media(
         self,
@@ -2032,7 +2032,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "No Chromecast target configured in Molotov TV options"
                 )
 
-            title, is_live, custom_data = await self._async_cast_content(media_id)
+            content = await self._async_cast_content(media_id)
+            title, is_live, custom_data = content[:3]
 
             _LOGGER.debug(
                 "Casting to %s: app_id=%s, stream_url=%s, content_type=%s, title=%s, is_live=%s",
@@ -2065,7 +2066,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 title=title,
                 content_id=media_id,
                 is_live=is_live,
-                credits_sec=custom_data.get("credits_sec"),
+                credits_sec=content.credits_sec,
                 position=0.0,
                 connected=True,
                 player_state=MediaPlayerState.PLAYING,
@@ -2110,7 +2111,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
             session.read_duration()
 
-            start = await self._async_resume_position(media_id, is_live)
+            start = await self._async_resume_position(media_id, content)
             if start:
                 _LOGGER.info("Resuming %s at position %.1f", title, start)
                 # Small delay to let cast stabilize
@@ -2506,19 +2507,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         backend's own. A position past [credits_sec] is reported as watched to
         the end, as the official app does once the next episode is announced.
         """
-        playhead = asset_data.get("playhead")
-        if not isinstance(playhead, dict):
-            return {}
-        url = playhead.get("url")
-        payload = playhead.get("payload")
+        playhead = read_playhead(asset_data)
         session = self._api.session_state
-        if not (
-            isinstance(url, str)
-            and _is_backend_url(url)
-            and isinstance(payload, dict)
-            and session.access_token
-        ):
+        if playhead is None or not session.access_token:
             return {}
+        url, payload = playhead
         data: dict[str, Any] = {
             "playhead_url": url,
             "playhead_payload": payload,

@@ -166,10 +166,10 @@ Pendant la lecture sur Chromecast, vous pouvez changer de chaîne ou de programm
 ### Reprise de lecture (Continue Watching)
 L'intégration mémorise automatiquement votre position pour le contenu VOD (replay, enregistrements) :
 *   **Sauvegarde automatique :** La position est enregistrée lorsque vous arrêtez la lecture, y compris avec la télécommande du téléviseur, ou lancez autre chose sur le même Chromecast. Elle l'est aussi quand Home Assistant s'arrête ou que l'intégration est rechargée pendant un cast : le téléviseur continue alors la lecture seul.
-*   **Reprise automatique :** Lors du relancement du même contenu, même depuis un autre endroit (enregistrements, page de la série, replays, recherche), la lecture reprend là où vous vous étiez arrêté.
+*   **Reprise automatique :** Lors du relancement du même contenu, même depuis un autre endroit (enregistrements, page de la série, replays, recherche), la lecture reprend là où vous vous étiez arrêté. La position gardée par Molotov compte aussi, celle d'un film commencé sur votre téléphone ou dans l'application officielle : la plus avancée des deux est retenue. Un contenu vu ailleurs jusqu'à 15 secondes de sa fin ou de son générique reprend à son début ; vu ici jusqu'à sa fin, il y reprend aussi, même recommencé ailleurs depuis.
 *   **Critères de sauvegarde :**
     *   Position sauvegardée uniquement si > 60 secondes de visionnage.
-    *   Position non sauvegardée si > 95% du contenu a été visionné, et effacée quand il est lu jusqu'à sa fin.
+    *   Au-delà de 95% du contenu vu ici, il compte comme vu et reprendra à son début.
     *   Position non sauvegardée si l'épisode est arrêté pendant son générique de fin, une fois l'épisode suivant annoncé : il compte comme vu.
 *   **Expiration :** Les positions sont automatiquement supprimées après 30 jours.
 *   **TV en direct :** La reprise ne s'applique pas au contenu en direct.
