@@ -133,6 +133,7 @@ from .const import (
     LIVE_PICTURE_EVERY_S,
     LIVE_PLACED_CHANNELS,
     MAX_CONCURRENT_STREAMS,
+    MEDIA_CAST_NEXT_PREFIX,
     MEDIA_CAST_PREFIX,
     MEDIA_CHANNEL_PREFIX,
     MEDIA_CHANNELS,
@@ -365,9 +366,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # Set once the entity is being removed so late cast-thread callbacks
         # scheduled onto the loop become no-ops.
         self._removed = False
-        # What the last cast played, when it played it to its end.
-        # What a cast played to its end last, and on which host
-        self._cast_finished: tuple[str, str] | None = None
+        # What the last cast to end played, when it played it to its end, on
+        # which host, and whether that had the focus.
+        self._cast_finished: tuple[str, str, bool] | None = None
 
     @property
     def _focused_session(self) -> CastSessionState | None:
@@ -546,7 +547,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         is_taken = turn is not None and turn.locked()
         self._cast_finished = None
         if finished and session.content_id and not is_taken:
-            self._cast_finished = (session.content_id, host)
+            had_focus = self._active_cast_target == host
+            self._cast_finished = (session.content_id, host, had_focus)
         if session.stream_id:
             self._get_active_streams().discard(session.stream_id)
         _close_connection(session)
@@ -562,12 +564,13 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._active_cast_target = None
                 self._sync_state_from_local()
 
+        # Told before the disk is waited for: another cast may end meanwhile
+        self.async_write_ha_state()
+
         if finished and session.content_id:
             await self._resume_store.async_mark_finished(session.content_id)
         else:
             await self._async_save_position(session, position)
-
-        self.async_write_ha_state()
 
     async def _async_save_position(
         self, session: CastSessionState, position: float | None
@@ -778,7 +781,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     if session.is_live:
                         attrs["is_live"] = True
         if self._cast_finished:
-            attrs["cast_finished"], attrs["cast_finished_on"] = self._cast_finished
+            attrs["cast_finished"], attrs["cast_finished_on"], _ = self._cast_finished
 
         return attrs
 
@@ -932,6 +935,13 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 )
                 return
 
+        if media_id.startswith(f"{MEDIA_CAST_NEXT_PREFIX}:"):
+            # Format: cast_next:ENCODED_HOST:BASE_MEDIA_ID, for what follows the
+            # episode that the host played to its end
+            _, encoded_host, next_id = media_id.split(":", 2)
+            await self._async_cast_next(next_id, self._decode_cast_target(encoded_host))
+            return
+
         # If already casting, go on with the focused target
         session = self._focused_session
         if session and session.connected:
@@ -979,6 +989,21 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             await self._async_cast_now(media_id, target, host)
             if session := self._cast_sessions.get(host):
                 session.cast_again = False
+
+        await self._async_in_turn(host, cast)
+
+    async def _async_cast_next(self, media_id: str, host: str) -> None:
+        """Cast the next episode to [host], which has the focus if it had it.
+
+        Not over something else: the viewer may have chosen it as the last one
+        ended, and several pages may ask for the same next one.
+        """
+        _, ended_on, had_focus = self._cast_finished or (None, None, False)
+        take_focus = had_focus and ended_on == host
+
+        async def cast() -> None:
+            if host not in self._cast_sessions:
+                await self._async_cast_now(media_id, host, host, take_focus)
 
         await self._async_in_turn(host, cast)
 

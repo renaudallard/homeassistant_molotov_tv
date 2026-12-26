@@ -1933,10 +1933,11 @@ class MolotovPanel extends LitElement {
       return `play_local:${this._sessionId}:${baseMediaId}`;
     }
     // For cast targets, extract the encoded target and build cast media ID
-    // Cast target format: cast:{encoded_target}:{base_media_id}
+    // Cast target format: cast:{encoded_target}:{base_media_id}, or
+    // cast_next:{encoded_host} for what follows an episode
     const parts = target.split(":");
     if (parts.length >= 2) {
-      return `cast:${parts[1]}:${baseMediaId}`;
+      return `${parts[0]}:${parts[1]}:${baseMediaId}`;
     }
     // None chosen, as on a phone that found none: Home Assistant takes the only
     // one it finds, or says that none is chosen
@@ -2572,7 +2573,7 @@ class MolotovPanel extends LitElement {
     const ended = finished ? `${host} ${finished}` : null;
     const isNews = ended && ended !== this._castEnded;
     this._castEnded = ended;
-    const isFollowed = isNews && this._playNext(this._castLists.get(finished), `cast:${encodeURIComponent(host)}`);
+    const isFollowed = isNews && this._playNext(this._castLists.get(finished), `cast_next:${encodeURIComponent(host)}`);
 
     // Track cast playback independently
     if (state.attributes.active_casts && Object.keys(state.attributes.active_casts).length > 0) {
