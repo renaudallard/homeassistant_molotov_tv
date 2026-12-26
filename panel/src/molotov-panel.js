@@ -93,6 +93,9 @@ function nextEpisodeIndex(episodes, index) {
 // programme by the clock for a live stream, or else all of what plays.
 const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0 };
 
+// How often the place in what plays here is told to Home Assistant.
+const PLACE_EVERY_MS = 10000;
+
 // The bar of a live channel at a time of the day, over the programme that is on
 // then: programs are the [start, end] of those of the channel. One cast from
 // its start begins a few seconds before it, where none may be known.
@@ -1429,6 +1432,7 @@ class MolotovPanel extends LitElement {
     if (this._playing) {
       const entityId = this._getEntityId();
       if (entityId && this.hass) {
+        this._tellPlace();
         this.hass.callService("media_player", "play_media", {
           entity_id: entityId,
           media_content_id: `stop_local:${this._sessionId}`,
@@ -1871,6 +1875,7 @@ class MolotovPanel extends LitElement {
   }
 
   async _play(entityId, mediaContentId) {
+    this._tellPlace();
     const cast = this._isLocalPlayback() ? null : {};
     if (cast) this._lastCast = cast;
     try {
@@ -1988,6 +1993,7 @@ class MolotovPanel extends LitElement {
     // stream slot is not orphaned, then reset playback state.
     const previousEntityId = this._getEntityId();
     if (this._playing && previousEntityId && this.hass) {
+      this._tellPlace();
       this.hass.callService("media_player", "play_media", {
         entity_id: previousEntityId,
         media_content_id: `stop_local:${this._sessionId}`,
@@ -2283,6 +2289,7 @@ class MolotovPanel extends LitElement {
           url: streamUrl,
           drm: drm,
           selectedTrack: selectedTrack,
+          start: myStream.start,
           title: state.attributes.media_title || "En direct",
           // What the ad break search needs, as the receiver is given it.
           breakSearch: {
@@ -2419,6 +2426,7 @@ class MolotovPanel extends LitElement {
     }
 
     // Cleanup existing player
+    this._stopTellingPlace();
     if (this._player) {
       this._player.reset();
       this._player = null;
@@ -2440,6 +2448,7 @@ class MolotovPanel extends LitElement {
     try {
       const player = window.dashjs.MediaPlayer().create();
       this._player = player;
+      this._toldPlace = this._streamData.start ?? 0;
 
       player.updateSettings({
         debug: { logLevel: window.dashjs.Debug.LOG_LEVEL_WARNING },
@@ -2468,7 +2477,7 @@ class MolotovPanel extends LitElement {
       }
 
       // Initialize player
-      player.initialize(video, this._streamData.url, true);
+      player.initialize(video, this._streamData.url, true, this._streamData.start ?? NaN);
       this._adSkip = makeAdSkip(this._adSkipEnv(video, player));
 
       // Set audio language
@@ -2501,6 +2510,11 @@ class MolotovPanel extends LitElement {
         this._enforceAudioLanguage(player, selectedTrack);
         this._updateTracks();
         this._startProgressUpdate();
+        // A stream of several periods comes here again
+        if (this._player !== player || this._placeInterval) return;
+        this._placeInterval = setInterval(() => {
+          if (!video.paused) this._tellPlace();
+        }, PLACE_EVERY_MS);
       });
 
       // What the player downloads itself tells the ad break search where to read (see played).
@@ -2520,8 +2534,11 @@ class MolotovPanel extends LitElement {
 
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_PAUSED, () => {
         this._paused = true;
+        this._tellPlace();
         this.requestUpdate();
       });
+
+      player.on(window.dashjs.MediaPlayer.events.PLAYBACK_SEEKED, () => this._tellPlace());
 
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_PLAYING, () => {
         this._paused = false;
@@ -2541,7 +2558,7 @@ class MolotovPanel extends LitElement {
       // player is reinitialised or torn down before it fires).
       this._autoplayCheckTimeout = setTimeout(() => {
         this._autoplayCheckTimeout = null;
-        if (video.paused && !video.currentTime) {
+        if (video.paused && this._playerLoading) {
           console.log("[Molotov Panel] Autoplay blocked");
           this._showPlayOverlay = true;
           this.requestUpdate();
@@ -2598,6 +2615,34 @@ class MolotovPanel extends LitElement {
         video.currentTime = media;
       },
     };
+  }
+
+  // Where this page is in what it plays, for Home Assistant to save and to tell
+  // Molotov: to be called before another choice or a stop reaches it.
+  _tellPlace() {
+    const player = this._player;
+    if (!this._placeInterval || player.isDynamic()) return;
+    const [position, duration] = [player.time(), player.duration()];
+    if (!Number.isFinite(position) || !Number.isFinite(duration)) return;
+    // Paused or ended since: the film may have gone on elsewhere
+    if (position === this._toldPlace) return;
+    this.hass.connection
+      .sendMessagePromise({
+        type: "molotov_tv/place",
+        session_id: this._sessionId,
+        stream: player.getSource(),
+        position: Math.max(0, position),
+        duration,
+      })
+      .then(() => {
+        if (this._player === player) this._toldPlace = position;
+      })
+      .catch((err) => console.warn("[Molotov Panel] Place not saved:", err));
+  }
+
+  _stopTellingPlace() {
+    clearInterval(this._placeInterval);
+    this._placeInterval = null;
   }
 
   _startProgressUpdate() {
@@ -2759,6 +2804,7 @@ class MolotovPanel extends LitElement {
   }
 
   _cleanupPlayer() {
+    this._stopTellingPlace();
     if (this._updateInterval) {
       clearInterval(this._updateInterval);
       this._updateInterval = null;
@@ -2792,6 +2838,7 @@ class MolotovPanel extends LitElement {
     const entityId = this._getEntityId();
 
     if (entityId && this.hass) {
+      this._tellPlace();
       // Always send session-scoped stop for local stream
       this.hass.callService("media_player", "play_media", {
         entity_id: entityId,

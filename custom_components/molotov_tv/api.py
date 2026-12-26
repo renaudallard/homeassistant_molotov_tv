@@ -678,7 +678,7 @@ class MolotovApi:
         """Make the call a page's button carries, as the page gives it.
 
         For the record buttons (a recording or a series to record, a series to
-        stop recording). The caller makes sure [url] is the backend's own: the
+        stop recording) and the place in what a page plays. The caller makes sure [url] is the backend's own: the
         call goes with the session's token.
         """
 

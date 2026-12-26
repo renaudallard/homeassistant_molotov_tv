@@ -32,7 +32,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -41,6 +41,7 @@ from .const import (
     RESUME_EXPIRY_DAYS,
     RESUME_MAX_PERCENT,
     RESUME_MIN_POSITION,
+    RESUME_NOTE_DELAY,
     RESUME_STORAGE_VERSION,
 )
 from .helpers import decode_asset_payload_from_media_id
@@ -52,6 +53,15 @@ def _what_plays(content_id: str) -> str:
     """The programme behind a media id: each place it is listed in gives it another."""
     payload = decode_asset_payload_from_media_id(content_id) or {}
     return payload.get("url") or content_id
+
+
+def _finished() -> dict[str, Any]:
+    """The entry of what was watched to its end."""
+    return {
+        "position": 0,
+        "finished": True,
+        "saved_at": dt_util.utcnow().isoformat(),
+    }
 
 
 class ResumePositionStore:
@@ -83,9 +93,12 @@ class ResumePositionStore:
         # Cleanup expired entries on load
         await self.async_cleanup_expired()
 
+    def _as_saved(self) -> dict[str, Any]:
+        return {"positions": self._data}
+
     async def _async_save(self) -> None:
         """Save positions to disk."""
-        await self._store.async_save({"positions": self._data})
+        await self._store.async_save(self._as_saved())
 
     async def async_save_position(
         self,
@@ -95,15 +108,44 @@ class ResumePositionStore:
         title: str | None = None,
         credits_sec: int | None = None,
     ) -> None:
-        """Save playback position for content.
+        """Save playback position for content, by the criteria of _keep."""
+        if self._keep(content_id, position, duration, title, credits_sec):
+            await self._async_save()
 
-        Only saves if position meets criteria:
+    @callback
+    def async_note_position(
+        self,
+        content_id: str,
+        position: float,
+        duration: float,
+        title: str | None = None,
+        credits_sec: int | None = None,
+    ) -> None:
+        """Save a position that is told again every few seconds.
+
+        It counts at once, but goes to disk only after the last one, or when
+        Home Assistant stops.
+        """
+        if self._keep(content_id, position, duration, title, credits_sec):
+            self._store.async_delay_save(self._as_saved, RESUME_NOTE_DELAY)
+
+    def _keep(
+        self,
+        content_id: str,
+        position: float,
+        duration: float,
+        title: str | None,
+        credits_sec: int | None,
+    ) -> bool:
+        """Keep a position in memory, return whether there is one to write.
+
+        Only keeps it if it meets criteria:
         - Position > RESUME_MIN_POSITION seconds
         - Position < RESUME_MAX_PERCENT of duration
         - Position before credits_sec, where the episode's credits start
         """
         if not content_id:
-            return
+            return False
         content_id = _what_plays(content_id)
 
         # Don't save if position is too early
@@ -114,7 +156,7 @@ class ResumePositionStore:
                 content_id,
                 RESUME_MIN_POSITION,
             )
-            return
+            return False
 
         # Don't save if nearly finished watching, or left in the credits
         if (duration > 0 and (position / duration) >= RESUME_MAX_PERCENT) or (
@@ -126,8 +168,8 @@ class ResumePositionStore:
                 duration,
                 content_id,
             )
-            await self.async_mark_finished(content_id)
-            return
+            self._data[content_id] = _finished()
+            return True
 
         self._data[content_id] = {
             "position": position,
@@ -135,26 +177,21 @@ class ResumePositionStore:
             "title": title,
             "saved_at": dt_util.utcnow().isoformat(),
         }
-
-        await self._async_save()
         _LOGGER.debug(
-            "Saved resume position %.1f/%.1f for %s (%s)",
+            "Kept resume position %.1f/%.1f for %s (%s)",
             position,
             duration,
             content_id,
             title,
         )
+        return True
 
     async def async_mark_finished(self, content_id: str) -> None:
         """Note that content was watched to its end, to start over next time.
 
         Molotov may keep an older place in it, which must not bring it back.
         """
-        self._data[_what_plays(content_id)] = {
-            "position": 0,
-            "finished": True,
-            "saved_at": dt_util.utcnow().isoformat(),
-        }
+        self._data[_what_plays(content_id)] = _finished()
         await self._async_save()
 
     async def async_get_position(self, content_id: str) -> dict[str, Any] | None:

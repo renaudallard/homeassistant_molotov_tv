@@ -27,8 +27,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 from urllib.parse import urlparse
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+
+from .api import MolotovApi, MolotovApiError
+
+_LOGGER = logging.getLogger(__name__)
 
 # A place this close to the start, or to the end or the credits, does not count (s).
 _LEAST = 10
@@ -89,3 +98,53 @@ def choose_start(
     if left >= min(length, credits_sec or length) - _NEAR_END:
         return None
     return max(left, own)
+
+
+class PlaceTeller:
+    """Tells Molotov the place in what a page of the panel plays.
+
+    A Chromecast does it itself (see the custom receiver). One call at a time, and
+    then the last place given meanwhile: an older one must not land after it.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        api: MolotovApi,
+        asset_data: dict[str, Any],
+        credits_sec: int | None,
+    ) -> None:
+        self._hass = hass
+        self._entry = entry
+        self._api = api
+        self._playhead = read_playhead(asset_data)
+        self._credits_sec = credits_sec
+        self._place: int | None = None
+        self._told: int | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    @callback
+    def async_tell(self, position: float, duration: float) -> None:
+        """Tell [position], or the whole [duration] for what counts as watched."""
+        if self._playhead is None or position < _LEAST or duration <= 0:
+            return
+        watched = position >= min(
+            duration - _NEAR_END, self._credits_sec or float("inf")
+        )
+        self._place = int(duration if watched else position)
+        if self._place != self._told and (self._task is None or self._task.done()):
+            # Ends with the entry: an unload does not wait for Molotov
+            self._task = self._entry.async_create_background_task(
+                self._hass, self._async_tell(*self._playhead), "molotov_tv place"
+            )
+
+    async def _async_tell(self, url: str, payload: dict[str, Any]) -> None:
+        while self._place != self._told:
+            self._told = self._place
+            try:
+                await self._api.async_post_action(
+                    url, {**payload, "lastOffset": self._place}
+                )
+            except MolotovApiError as err:
+                _LOGGER.debug("Molotov was not told the place: %s", err)

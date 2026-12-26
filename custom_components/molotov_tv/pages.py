@@ -29,6 +29,8 @@
 Such a page does not say when it leaves: closed, reloaded or cut off, it is just
 gone. It subscribes here before it plays, and Home Assistant ends a subscription
 by itself with the connection it came through.
+
+It also tells here where it is in what it plays, for that to be resumed.
 """
 
 from __future__ import annotations
@@ -51,6 +53,12 @@ _LOGGER = logging.getLogger(__name__)
 DATA_PAGES = f"{DOMAIN}_pages"
 # Sent with the session id of a page that did not come back.
 SIGNAL_PAGE_LOST = f"{DOMAIN}_page_lost"
+# Sent with the session id of a page, the address of the stream it plays, its
+# place in it and the length of it (s).
+SIGNAL_PAGE_PLACE = f"{DOMAIN}_page_place"
+
+# Bounds what is written down and sent on: ten days
+_SECONDS = vol.All(vol.Any(int, float), vol.Range(min=0, max=864000))
 
 
 @dataclass
@@ -107,4 +115,29 @@ def ws_page(
             page.stop_waiting = async_call_later(hass, PAGE_LOST_AFTER, lost)
 
     connection.subscriptions[msg["id"]] = left
+    connection.send_result(msg["id"])
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/place",
+        vol.Required("session_id"): str,
+        vol.Required("stream"): str,
+        vol.Required("position"): _SECONDS,
+        vol.Required("duration"): _SECONDS,
+    }
+)
+@callback
+def ws_place(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Hand on where a page is in what it plays."""
+    async_dispatcher_send(
+        hass,
+        SIGNAL_PAGE_PLACE,
+        msg["session_id"],
+        msg["stream"],
+        msg["position"],
+        msg["duration"],
+    )
     connection.send_result(msg["id"])

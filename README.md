@@ -165,15 +165,15 @@ Pendant la lecture sur Chromecast, vous pouvez changer de chaîne ou de programm
 
 ### Reprise de lecture (Continue Watching)
 L'intégration mémorise automatiquement votre position pour le contenu VOD (replay, enregistrements) :
-*   **Sauvegarde automatique :** La position est enregistrée lorsque vous arrêtez la lecture, y compris avec la télécommande du téléviseur, ou lancez autre chose sur le même Chromecast. Elle l'est aussi quand Home Assistant s'arrête ou que l'intégration est rechargée pendant un cast : le téléviseur continue alors la lecture seul.
+*   **Sauvegarde automatique :** La position est enregistrée lorsque vous arrêtez la lecture, y compris avec la télécommande du téléviseur, ou lancez autre chose sur le même Chromecast. Elle l'est aussi quand Home Assistant s'arrête ou que l'intégration est rechargée pendant un cast : le téléviseur continue alors la lecture seul. Pour ce qui est lu dans le panneau, elle est relevée toutes les dix secondes, à la pause, après un saut et quand vous l'arrêtez dans le panneau, et écrite sur le disque une demi-minute après le dernier relevé ou quand Home Assistant s'arrête.
 *   **Reprise automatique :** Lors du relancement du même contenu, même depuis un autre endroit (enregistrements, page de la série, replays, recherche), la lecture reprend là où vous vous étiez arrêté. La position gardée par Molotov compte aussi, celle d'un film commencé sur votre téléphone ou dans l'application officielle : la plus avancée des deux est retenue. Un contenu vu ailleurs jusqu'à 15 secondes de sa fin ou de son générique reprend à son début ; vu ici jusqu'à sa fin, il y reprend aussi, même recommencé ailleurs depuis.
 *   **Critères de sauvegarde :**
-    *   Position sauvegardée uniquement si > 60 secondes de visionnage.
+    *   Position sauvegardée ici uniquement après 60 secondes de visionnage ; Molotov la garde dès 10 secondes.
     *   Au-delà de 95% du contenu vu ici, il compte comme vu et reprendra à son début.
     *   Position non sauvegardée si l'épisode est arrêté pendant son générique de fin, une fois l'épisode suivant annoncé : il compte comme vu.
 *   **Expiration :** Les positions sont automatiquement supprimées après 30 jours.
 *   **TV en direct :** La reprise ne s'applique pas au contenu en direct.
-*   **Sur les autres appareils :** Sur Chromecast, la position est aussi envoyée à Molotov pendant la lecture (replay, enregistrements), ce qui tient à jour « Continuer à regarder » dans l'application Molotov et sur vos autres appareils. Un épisode laissé dans son générique de fin y est indiqué comme vu, comme le fait l'application officielle.
+*   **Sur les autres appareils :** Sur Chromecast comme dans le panneau, la position est aussi envoyée à Molotov pendant la lecture (replay, enregistrements), ce qui tient à jour « Continuer à regarder » dans l'application Molotov et sur vos autres appareils. Un épisode laissé dans son générique de fin y est indiqué comme vu, comme le fait l'application officielle.
 
 ## 🔒 Sécurité
 
@@ -195,7 +195,8 @@ Le code suit une structure modulaire :
 *   **`helpers.py`** : Identifiant d'appareil, parsing (timestamps, images, programmes EPG, assets) et découverte des cibles de cast.
 *   **`browse.py`** : Construction de l'arborescence du navigateur de médias.
 *   **`media_player.py`** : Entité media player HA, casting, lecture locale.
-*   **`pages.py`** : Pages du panneau qui lisent un flux dans leur navigateur, pour le libérer quand elles disparaissent.
+*   **`pages.py`** : Pages du panneau qui lisent un flux dans leur navigateur, pour le libérer quand elles disparaissent et recevoir la position de lecture.
+*   **`playhead.py`** : Position de lecture gardée par Molotov : où reprendre, et envoi de celle du panneau.
 *   **`text.py`** : Entité de recherche textuelle.
 *   **`chromecast.py`** : Connexion, cast et reconnexion Chromecast.
 *   **`cast_control.py`** : Commandes envoyées à ce qui joue sur un Chromecast.

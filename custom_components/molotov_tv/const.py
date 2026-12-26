@@ -69,6 +69,7 @@ RESUME_STORAGE_VERSION = 1
 RESUME_MIN_POSITION = 60  # Don't save if watched less than 60 seconds
 RESUME_MAX_PERCENT = 0.95  # Don't save if watched more than 95%
 RESUME_EXPIRY_DAYS = 30  # Clear positions older than 30 days
+RESUME_NOTE_DELAY = 30  # Write what a page plays once it says no more (seconds)
 
 ENVIRONMENTS: dict[str, dict[str, str]] = {
     "prod": {

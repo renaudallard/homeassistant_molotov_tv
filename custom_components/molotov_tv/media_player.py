@@ -173,8 +173,8 @@ from .helpers import (
     split_manual_target,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
-from .pages import SIGNAL_PAGE_LOST, async_has_page
-from .playhead import choose_start, is_backend_url, read_playhead
+from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE, async_has_page
+from .playhead import PlaceTeller, choose_start, is_backend_url, read_playhead
 from .storage import ResumePositionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -186,14 +186,25 @@ NO_RECORDING = "Aucun enregistrement disponible"
 
 
 class Content(NamedTuple):
-    """What is played on a Chromecast."""
+    """What is played, on a Chromecast or in a page of the panel."""
 
     title: str | None
     is_live: bool
+    # What its player is told beside the stream
     custom_data: dict[str, Any]
     # The playback answer, and when the credits start (s)
     asset_data: dict[str, Any]
     credits_sec: int | None
+
+
+class LocalStream(NamedTuple):
+    """What a page of the panel plays."""
+
+    media_id: str
+    content: Content
+    # Where it starts (s)
+    start: float | None
+    teller: PlaceTeller
 
 
 @dataclass
@@ -286,12 +297,6 @@ async def async_setup_entry(
     async_add_entities([MolotovTvMediaPlayer(entry, coordinator, api, resume_store)])
 
 
-# Where a local stream's entry keeps what the panel needs for its ad break
-# search (see _break_custom_data).
-LOCAL_BREAK_SEARCH = "_break_search"
-# And what plays, for the times of its channel's programmes (see guide_times).
-LOCAL_MEDIA_ID = "_media_id"
-
 # How long a record button offered in the browser stays playable.
 RECORD_ACTION_TTL = timedelta(minutes=30)
 
@@ -347,7 +352,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._cast_sessions: dict[str, CastSessionState] = {}
         self._active_cast_target: str | None = None  # Focused cast
         # Per-session local streams (session_id → asset_data)
-        self._local_streams: dict[str, dict[str, Any]] = {}
+        self._local_streams: dict[str, LocalStream] = {}
         # Held by host while a cast starts or stops: the next waits its turn.
         self._cast_turns: dict[str, asyncio.Lock] = {}
         # Set once the entity is being removed so late cast-thread callbacks
@@ -445,6 +450,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, SIGNAL_PAGE_LOST, self._async_stop_local_stream
+            )
+        )
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass, SIGNAL_PAGE_PLACE, self._async_note_place
             )
         )
 
@@ -698,13 +708,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # Per-session local streams
         if self._local_streams:
             local_streams = {}
-            for session_id, asset_data in self._local_streams.items():
+            for session_id, stream in self._local_streams.items():
                 local_streams[session_id] = {
-                    **self._extract_stream_attrs(asset_data),
-                    **asset_data.get(LOCAL_BREAK_SEARCH, {}),
-                    "programs": guide_times(
-                        self.coordinator.data, asset_data.get(LOCAL_MEDIA_ID)
-                    ),
+                    **self._extract_stream_attrs(stream.content.asset_data),
+                    **stream.content.custom_data,
+                    "start": stream.start,
+                    "programs": guide_times(self.coordinator.data, stream.media_id),
                 }
             attrs["local_streams"] = local_streams
 
@@ -1040,8 +1049,19 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         had_page = async_has_page(self.hass, session_id)
 
         try:
-            asset_url, title, _is_live = self._build_cast_request(media_id)
-            asset_data = await self._api.async_get_asset_stream(asset_url)
+            asset_url, title, is_live = self._build_cast_request(media_id)
+            asset_data, credits_sec = await self._async_resolve_stream(asset_url)
+            # With what the panel needs to look for the ad breaks, as the custom
+            # receiver does.
+            content = Content(
+                title,
+                is_live,
+                self._break_custom_data(asset_url, asset_data),
+                asset_data,
+                credits_sec,
+            )
+            start = await self._async_resume_position(media_id, content)
+            # Nothing waits from here until the stream is noted
             if had_page and not async_has_page(self.hass, session_id):
                 _LOGGER.debug(
                     "Page %s left before its stream was found", session_id[:8]
@@ -1054,13 +1074,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 json.dumps(asset_data, default=str),
             )
 
-            # With what the panel needs to look for the ad breaks, as the custom
-            # receiver does.
-            self._local_streams[session_id] = {
-                **asset_data,
-                LOCAL_BREAK_SEARCH: self._break_custom_data(asset_url, asset_data),
-                LOCAL_MEDIA_ID: media_id,
-            }
+            self._local_streams[session_id] = LocalStream(
+                media_id,
+                content,
+                start,
+                PlaceTeller(self.hass, self._entry, self._api, asset_data, credits_sec),
+            )
 
             # Only change entity state if no cast is active
             # (cast-driven state takes priority for the entity)
@@ -1097,6 +1116,27 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         finally:
             if not self._local_streams.get(session_id):
                 self._release_stream_slot(session_id)
+
+    @callback
+    def _async_note_place(
+        self, session_id: str, stream_url: str, position: float, duration: float
+    ) -> None:
+        """Save where a page is in the stream it plays, and tell Molotov."""
+        stream = self._local_streams.get(session_id)
+        # It may tell of what it played before this one
+        if stream is None or stream_url != self._extract_stream_attrs(
+            stream.content.asset_data
+        ).get("url"):
+            return
+        if not stream.content.is_live:
+            self._resume_store.async_note_position(
+                stream.media_id,
+                position,
+                duration,
+                stream.content.title,
+                stream.content.credits_sec,
+            )
+            stream.teller.async_tell(position, duration)
 
     @callback
     def _async_stop_local_stream(self, session_id: str | None = None) -> None:
