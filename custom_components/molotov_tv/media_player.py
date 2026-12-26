@@ -724,6 +724,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         return result
 
     @property
+    def available(self) -> bool:
+        """Return True, as a guide that is late stops nothing that plays.
+
+        Home Assistant sends no command to an entity that is unavailable, and
+        tells nothing more of what it plays.
+        """
+        return True
+
+    @property
     def extra_state_attributes(self):
         """Return entity specific state attributes."""
         attrs = {}
