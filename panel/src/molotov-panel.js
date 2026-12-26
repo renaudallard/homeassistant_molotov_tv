@@ -2006,6 +2006,7 @@ class MolotovPanel extends LitElement {
         // What played goes on, unless it has ended
         this._recovery?.resume();
         if (this.shadowRoot.querySelector("video")?.ended) this._playerError = err.message || "Erreur de lecture";
+        if (!this._playing) this._endPageWatch();
       }
       // An episode was to follow a cast that is over
       if (this._lastCast === choice && !this._castPlaying) this._resetCast();
@@ -2539,6 +2540,7 @@ class MolotovPanel extends LitElement {
           const isAsked = this._isFor(this._asked, myStream.media_id);
           this._recovery = isAsked ? this._asked : this._makeRecovery(entityId, myStream.media_id);
           if (isNext) this._nextRecovery = null;
+          if (!this._pageWatch) this._watchPage();
           this._localMinimized = false;
         }
         this._showPlayOverlay = false;
@@ -3084,6 +3086,8 @@ class MolotovPanel extends LitElement {
     this._currentStreamUrl = null;
     this._localPlaybackInitiated = false;
     this._localMinimized = false;
+    // Home Assistant frees the stream even if the stop does not reach it
+    this._endPageWatch();
   }
 
   _goBackFromPlayer() {
