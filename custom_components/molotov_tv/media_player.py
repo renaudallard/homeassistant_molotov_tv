@@ -381,6 +381,16 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._attr_media_title = session.title
         self._attr_state = session.player_state
 
+    def _sync_state_from_local(self) -> None:
+        """Sync entity-level state from what the panel plays, without a cast."""
+        if self._local_streams:
+            stream = next(reversed(self._local_streams.values()))
+            self._attr_media_title = stream.content.title
+            self._attr_media_content_id = stream.media_id
+            self._attr_state = MediaPlayerState.PLAYING
+        else:
+            self._attr_state = MediaPlayerState.IDLE
+
     def _get_active_streams(self) -> set[str]:
         """Get the set of active stream IDs for this account."""
         domain_data = self.hass.data.get(DOMAIN)
@@ -550,7 +560,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 )
             else:
                 self._active_cast_target = None
-                self._attr_state = MediaPlayerState.IDLE
+                self._sync_state_from_local()
 
         if finished and session.content_id:
             await self._resume_store.async_mark_finished(session.content_id)
@@ -1099,6 +1109,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 json.dumps(asset_data, default=str),
             )
 
+            # The last one begun is the last one here
+            self._local_streams.pop(session_id, None)
             self._local_streams[session_id] = LocalStream(
                 media_id,
                 content,
@@ -1190,8 +1202,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._release_stream_slot(sid)
             self._local_streams.clear()
 
-        if not self._local_streams and not self._cast_sessions:
-            self._attr_state = MediaPlayerState.IDLE
+        if not self._cast_sessions:
+            self._sync_state_from_local()
         self.async_write_ha_state()
 
     async def _async_perform_search(self, query: str) -> None:
@@ -2311,9 +2323,11 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             self.async_write_ha_state()
 
     async def async_media_stop(self) -> None:
-        """Stop the focused cast session and/or local stream."""
+        """Stop the focused cast, or what the panel plays when there is none."""
         session = self._focused_session
-        if session:
+        if not session:
+            self._async_stop_local_stream()
+        else:
             host = session.host
 
             async def stop() -> None:
@@ -2323,9 +2337,6 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     await self._async_stop_session(playing)
 
             await self._async_in_turn(host, stop)
-
-        # Also stop all local streams if present
-        self._async_stop_local_stream()
 
     async def _async_stop_session(self, session: CastSessionState) -> None:
         """Stop what [session] plays and end it."""
