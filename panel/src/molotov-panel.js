@@ -141,8 +141,7 @@ class MolotovPanel extends LitElement {
       _textTracks: { type: Array },
       _selectedAudioIndex: { type: Number },
       _selectedTextIndex: { type: Number },
-      _showAudioMenu: { type: Boolean },
-      _showTextMenu: { type: Boolean },
+      _openMenu: { type: String },
       _expandedChannels: { type: Object },
       _channelPrograms: { type: Object },
       _loadingPrograms: { type: Object },
@@ -1396,8 +1395,7 @@ class MolotovPanel extends LitElement {
     this._selectedTextIndex = -1;
     // The [start, end] (s) of the programmes of the channel played here
     this._localPrograms = [];
-    this._showAudioMenu = false;
-    this._showTextMenu = false;
+    this._openMenu = null; // the menu of tracks that is open
     this._updateInterval = null;
     this._expandedChannels = {};
     this._channelPrograms = {};
@@ -1509,9 +1507,7 @@ class MolotovPanel extends LitElement {
   _onDocumentClick(e) {
     // Close menus when clicking outside
     if (!e.composedPath().some((el) => el.classList?.contains("track-menu-container"))) {
-      this._showAudioMenu = false;
-      this._showTextMenu = false;
-      this.requestUpdate();
+      this._openMenu = null;
     }
   }
 
@@ -3177,8 +3173,7 @@ class MolotovPanel extends LitElement {
       this._selectedAudioIndex = index;
     }
 
-    this._showAudioMenu = false;
-    this.requestUpdate();
+    this._openMenu = null;
   }
 
   _selectTextTrack(index) {
@@ -3197,22 +3192,72 @@ class MolotovPanel extends LitElement {
       }
     }
 
-    this._showTextMenu = false;
-    this.requestUpdate();
+    this._openMenu = null;
   }
 
-  _toggleAudioMenu(e) {
-    e.stopPropagation();
-    this._showAudioMenu = !this._showAudioMenu;
-    this._showTextMenu = false;
-    this.requestUpdate();
+  // A button that opens the tracks to choose from: [items] are { label, selected,
+  // choose }, and [unnamed] is shown when none of them is selected.
+  _renderTrackMenu(menu, icon, unnamed, items) {
+    const current = items.find((item) => item.selected);
+    const toggle = (e) => {
+      e.stopPropagation();
+      this._openMenu = this._openMenu === menu ? null : menu;
+    };
+    return html`
+      <div class="track-menu-container">
+        <button class="icon-btn" @click=${toggle}>
+          <ha-icon icon=${icon}></ha-icon>
+          <span style="font-size: 11px; margin-left: 2px;">${current ? current.label : unnamed}</span>
+        </button>
+        ${this._openMenu === menu
+          ? html`
+              <div class="track-menu">
+                ${items.map(
+                  (item) => html`
+                    <div class="track-menu-item ${item.selected ? "selected" : ""}" @click=${item.choose}>
+                      ${item.label}
+                    </div>
+                  `
+                )}
+              </div>
+            `
+          : ""}
+      </div>
+    `;
   }
 
-  _toggleTextMenu(e) {
-    e.stopPropagation();
-    this._showTextMenu = !this._showTextMenu;
-    this._showAudioMenu = false;
-    this.requestUpdate();
+  // The tracks of the focused cast, as Home Assistant names them.
+  _renderCastTracks() {
+    const { tracks = [] } = this._activeCasts[this._castTarget] || {};
+    const items = (type) =>
+      tracks
+        .filter((track) => track.type === type)
+        .map(({ name, active }) => ({
+          // Without what the icon of the button says already
+          label: name.replace(/^[^:]* : /, ""),
+          selected: active,
+          choose: () => this._selectCastTrack(name),
+        }));
+    const [audio, text] = [items("AUDIO"), items("TEXT")];
+    return html`
+      ${audio.length > 1 ? this._renderTrackMenu("cast-audio", "mdi:volume-source", "Audio", audio) : ""}
+      ${text.length > 0 ? this._renderTrackMenu("cast-text", "mdi:subtitles", "Sous-titres", text) : ""}
+    `;
+  }
+
+  async _selectCastTrack(name) {
+    this._openMenu = null;
+    const entityId = this._getEntityId();
+    if (!entityId) return;
+
+    try {
+      await this.hass.callService("media_player", "select_sound_mode", {
+        entity_id: entityId,
+        sound_mode: name,
+      });
+    } catch (err) {
+      console.error("[Molotov Panel] Track selection failed:", err);
+    }
   }
 
   _toggleFullscreen() {
@@ -3868,14 +3913,16 @@ class MolotovPanel extends LitElement {
   }
 
   _renderPlayer() {
-    const currentAudioLabel =
-      this._selectedAudioIndex >= 0 && this._audioTracks[this._selectedAudioIndex]
-        ? this._audioTracks[this._selectedAudioIndex].label
-        : "Audio";
-    const currentTextLabel =
-      this._selectedTextIndex >= 0 && this._textTracks[this._selectedTextIndex]
-        ? this._textTracks[this._selectedTextIndex].label
-        : "Off";
+    const audio = this._audioTracks.map(({ index, label }) => ({
+      label,
+      selected: index === this._selectedAudioIndex,
+      choose: () => this._selectAudioTrack(index),
+    }));
+    const text = [{ index: -1, label: "Off" }, ...this._textTracks].map(({ index, label }) => ({
+      label,
+      selected: index === this._selectedTextIndex,
+      choose: () => this._selectTextTrack(index),
+    }));
 
     return html`
       <div class="player-view">
@@ -3971,70 +4018,8 @@ class MolotovPanel extends LitElement {
                 </div>
 
                 <div class="controls-right">
-                  ${this._audioTracks.length > 1
-                    ? html`
-                        <div class="track-menu-container">
-                          <button class="icon-btn" @click=${this._toggleAudioMenu}>
-                            <ha-icon icon="mdi:volume-source"></ha-icon>
-                            <span style="font-size: 11px; margin-left: 2px;">${currentAudioLabel}</span>
-                          </button>
-                          ${this._showAudioMenu
-                            ? html`
-                                <div class="track-menu">
-                                  ${this._audioTracks.map(
-                                    (track) => html`
-                                      <div
-                                        class="track-menu-item ${this._selectedAudioIndex === track.index
-                                          ? "selected"
-                                          : ""}"
-                                        @click=${() => this._selectAudioTrack(track.index)}
-                                      >
-                                        ${track.label}
-                                      </div>
-                                    `
-                                  )}
-                                </div>
-                              `
-                            : ""}
-                        </div>
-                      `
-                    : ""}
-
-                  ${this._textTracks.length > 0
-                    ? html`
-                        <div class="track-menu-container">
-                          <button class="icon-btn" @click=${this._toggleTextMenu}>
-                            <ha-icon icon="mdi:subtitles"></ha-icon>
-                            <span style="font-size: 11px; margin-left: 2px;">${currentTextLabel}</span>
-                          </button>
-                          ${this._showTextMenu
-                            ? html`
-                                <div class="track-menu">
-                                  <div
-                                    class="track-menu-item ${this._selectedTextIndex === -1 ? "selected" : ""}"
-                                    @click=${() => this._selectTextTrack(-1)}
-                                  >
-                                    Off
-                                  </div>
-                                  ${this._textTracks.map(
-                                    (track) => html`
-                                      <div
-                                        class="track-menu-item ${this._selectedTextIndex === track.index
-                                          ? "selected"
-                                          : ""}"
-                                        @click=${() => this._selectTextTrack(track.index)}
-                                      >
-                                        ${track.label}
-                                      </div>
-                                    `
-                                  )}
-                                </div>
-                              `
-                            : ""}
-                        </div>
-                      `
-                    : ""}
-
+                  ${audio.length > 1 ? this._renderTrackMenu("audio", "mdi:volume-source", "Audio", audio) : ""}
+                  ${text.length > 1 ? this._renderTrackMenu("text", "mdi:subtitles", "Off", text) : ""}
                   <button class="icon-btn" @click=${this._toggleFullscreen}>
                     <ha-icon icon=${this._isFullscreen ? "mdi:fullscreen-exit" : "mdi:fullscreen"}></ha-icon>
                   </button>
@@ -4135,8 +4120,7 @@ class MolotovPanel extends LitElement {
                   </div>
                 </div>
 
-                <div class="controls-right">
-                </div>
+                <div class="controls-right">${this._renderCastTracks()}</div>
               </div>
             </div>
           </div>

@@ -131,7 +131,7 @@ La lecture locale n'est **pas disponible** sur les appareils mobiles (Android/iO
 ### Casting
 Depuis le navigateur de médias, lorsque vous sélectionnez un programme, vous verrez une ligne **Caster sur …** par Chromecast trouvé sur le réseau ou ajouté dans les options. Pour regarder dans votre navigateur, utilisez le panneau latéral.
 
-Pendant la lecture sur un Chromecast, le **Mode sonore** de la fenêtre du lecteur dans Home Assistant propose les pistes audio et les sous-titres du programme, avec l'audiodescription et les sous-titres pour malentendants quand il en a.
+Pendant la lecture sur un Chromecast, le **Mode sonore** de la fenêtre du lecteur dans Home Assistant propose les pistes audio et les sous-titres du programme, avec l'audiodescription et les sous-titres pour malentendants quand il en a. Le panneau latéral les propose aussi, sous l'image du Chromecast.
 
 ### Multi-Chromecast
 L'intégration permet de diffuser simultanément sur plusieurs Chromecasts :

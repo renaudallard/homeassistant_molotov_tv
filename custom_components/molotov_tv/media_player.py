@@ -94,6 +94,7 @@ from .cast_control import (
 from .cast_status import (
     AUDIO,
     choose_track,
+    list_tracks,
     name_tracks,
     read_clock,
     read_skip_to,
@@ -736,6 +737,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "state": s.player_state,
                     "skip_to": s.skip_to,
                     "clock": s.clock,
+                    "tracks": list_tracks(s.tracks, s.active_tracks),
                     "programs": guide_times(self.coordinator.data, s.content_id),
                 }
                 for host, s in self._cast_sessions.items()

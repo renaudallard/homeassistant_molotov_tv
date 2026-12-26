@@ -87,6 +87,21 @@ def name_tracks(tracks: list[dict[str, Any]]) -> dict[str, tuple[str, int | None
     return named
 
 
+def list_tracks(
+    tracks: dict[str, tuple[str, int | None]], active: list[int]
+) -> list[dict[str, Any]]:
+    """The tracks for the panel to choose from, and which of them play."""
+    subtitled = any(kind == TEXT and tid in active for kind, tid in tracks.values())
+    return [
+        {
+            "name": name,
+            "type": kind,
+            "active": not subtitled if track_id is None else track_id in active,
+        }
+        for name, (kind, track_id) in tracks.items()
+    ]
+
+
 def choose_track(
     tracks: dict[str, tuple[str, int | None]], active: list[int], name: str
 ) -> list[int]:
