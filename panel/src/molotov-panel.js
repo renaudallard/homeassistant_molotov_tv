@@ -5,6 +5,7 @@
 
 import { LitElement, html, css } from "lit-element";
 import { makeAdSkip } from "./ad-skip.js";
+import { Recovery } from "./recovery.js";
 
 const VERSION = "0.1.22";
 
@@ -1374,6 +1375,9 @@ class MolotovPanel extends LitElement {
     this._playerLoading = false;
     this._player = null;
     this._pageWatch = null; // see _watchPage
+    // Bring back what plays here, and what was asked for, once it fails
+    this._recovery = null;
+    this._nextRecovery = null;
     this._showPlayOverlay = false;
     // The ad break search of the stream played here (the receiver's, see
     // ad-skip.js), whether it offers to skip the break playback is in, and
@@ -1876,8 +1880,7 @@ class MolotovPanel extends LitElement {
       if (baseMediaId.startsWith("recording:")) {
         baseMediaId = baseMediaId.substring("recording:".length);
       }
-      const mediaContentId = this._buildPlayMediaId(`replay:${baseMediaId}`);
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, `replay:${baseMediaId}`);
     } catch (err) {
       console.error("[Molotov Panel] Play recording failed:", err);
       this._playerError = err.message || "Erreur de lecture";
@@ -1933,8 +1936,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(episode.mediaContentId);
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, episode.mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play recording episode failed:", err);
       this._onEpisodeFailed(err);
@@ -1988,21 +1990,86 @@ class MolotovPanel extends LitElement {
     }
   }
 
-  async _play(entityId, mediaContentId) {
+  async _play(entityId, baseMediaId) {
     this._tellPlace();
     const cast = this._isLocalPlayback() ? null : {};
-    if (cast) this._lastCast = cast;
+    if (cast) {
+      this._lastCast = cast;
+    } else {
+      // What fails meanwhile is not to come back over this
+      this._recovery?.hold();
+    }
+    const recovery = cast ? null : this._makeRecovery(entityId, baseMediaId);
+    if (recovery) this._nextRecovery = recovery;
     try {
       await this.hass.callService("media_player", "play_media", {
         entity_id: entityId,
-        media_content_id: mediaContentId,
+        media_content_id: this._buildPlayMediaId(baseMediaId),
         media_content_type: "video",
       });
+      // What plays, chosen once more, may have the same address
+      if (recovery && this._nextRecovery === recovery && this._isFor(this._recovery, baseMediaId)) this._startAgain();
+    } catch (err) {
+      if (recovery && this._nextRecovery === recovery) {
+        this._nextRecovery = null;
+        // What played goes on
+        this._recovery?.resume();
+      }
+      throw err;
     } finally {
       // The call lasts until the TV has been given what to play, or refuses it.
       // Another cast may have been asked for meanwhile: the banner is its own.
       if (cast && this._lastCast === cast) this._castLoading = false;
     }
+  }
+
+  _makeRecovery(entityId, mediaId) {
+    return new Recovery({
+      mediaId,
+      reload: () => this._playAgain(entityId, mediaId),
+      waiting: (on) => {
+        this._playerLoading = on;
+        // There is nothing behind it to play
+        if (on) this._showPlayOverlay = false;
+      },
+      giveUp: (message) => {
+        this._playerError = message;
+        this._playerLoading = false;
+        this._showPlayOverlay = false;
+      },
+    });
+  }
+
+  // Asks for a new address of what plays here, whose player has failed. False if
+  // another choice came in between.
+  async _playAgain(entityId, baseMediaId) {
+    const failed = this._streamData;
+    await this.hass.callService(
+      "media_player",
+      "play_media",
+      {
+        entity_id: entityId,
+        media_content_id: `play_local:${this._sessionId}:${onAirId(baseMediaId)}`,
+        media_content_type: "video",
+      },
+      undefined,
+      false // a refusal is one more failure, shown at the last one
+    );
+    if (this._nextRecovery) return false;
+    if (this._streamData === failed) this._startAgain();
+    return true;
+  }
+
+  // Whether [recovery] is that of the stream which Home Assistant found for
+  // [mediaId]: what it asks for again may be the channel instead.
+  _isFor(recovery, mediaId) {
+    return Boolean(recovery) && [recovery.mediaId, onAirId(recovery.mediaId)].includes(mediaId);
+  }
+
+  // The same address as before is not news: starts it again all the same.
+  _startAgain() {
+    this._currentStreamUrl = null;
+    this._syncWithEntity();
   }
 
   // A page that is closed or reloaded cannot say that its stream is to be freed:
@@ -2209,8 +2276,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(replay.mediaContentId);
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, replay.mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play replay failed:", err);
       this._playerError = err.message || "Erreur de lecture";
@@ -2374,8 +2440,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(episode.mediaContentId);
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, episode.mediaContentId);
     } catch (err) {
       console.error("[Molotov Panel] Play episode failed:", err);
       this._onEpisodeFailed(err);
@@ -2396,10 +2461,12 @@ class MolotovPanel extends LitElement {
       this._localPrograms = myStream.programs || [];
       const streamUrl = myStream.url;
       const drm = myStream.drm;
+      const isNext = this._isFor(this._nextRecovery, myStream.media_id);
+      const isSame = this._isFor(this._recovery, myStream.media_id);
       const selectedTrack = myStream.selected_track;
 
       // Only reinitialize if stream changed
-      if (!this._playing || this._currentStreamUrl !== streamUrl) {
+      if (!this._playing || this._currentStreamUrl !== streamUrl || (isNext && !isSame)) {
         this._currentStreamUrl = streamUrl;
         this._streamData = {
           url: streamUrl,
@@ -2419,7 +2486,15 @@ class MolotovPanel extends LitElement {
           },
         };
         this._playing = true;
-        this._localMinimized = false;
+        // One brought back after a failure stays as it was. Another may be that
+        // of an earlier choice, or of one whose answer was lost with the link.
+        if (isNext || !isSame) {
+          this._recovery?.drop();
+          this._recovery = isNext ? this._nextRecovery : this._makeRecovery(entityId, myStream.media_id);
+          if (isNext) this._nextRecovery = null;
+          this._localMinimized = false;
+        }
+        this._showPlayOverlay = false;
         this._playerError = null;
         this._playerLoading = true;
 
@@ -2517,8 +2592,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(onAirId(channel.mediaContentId));
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, onAirId(channel.mediaContentId));
     } catch (err) {
       console.error("[Molotov Panel] Play failed:", err);
       this._playerError = err.message || "Erreur de lecture";
@@ -2537,8 +2611,8 @@ class MolotovPanel extends LitElement {
     // Load dash.js if needed
     if (!window.dashjs) {
       await this._loadDashJs();
-      // Left meanwhile: it would play out of sight, with nothing to stop it
-      if (!this.isConnected) return;
+      // Left or stopped meanwhile: it would play out of sight, with nothing to stop it
+      if (!this.isConnected || !this._streamData) return;
     }
 
     // Cleanup existing player
@@ -2564,7 +2638,10 @@ class MolotovPanel extends LitElement {
     try {
       const player = window.dashjs.MediaPlayer().create();
       this._player = player;
-      this._toldPlace = this._streamData.start ?? 0;
+      const recovery = this._recovery;
+      const start = recovery.start ?? this._streamData.start ?? NaN;
+      const isPaused = recovery.paused;
+      this._toldPlace = start || 0;
 
       player.updateSettings({
         debug: { logLevel: window.dashjs.Debug.LOG_LEVEL_WARNING },
@@ -2593,7 +2670,10 @@ class MolotovPanel extends LitElement {
       }
 
       // Initialize player
-      player.initialize(video, this._streamData.url, true, this._streamData.start ?? NaN);
+      player.initialize(video, this._streamData.url, !isPaused, start);
+      recovery.watch(player, video);
+      // Another choice is waited for, over which it is not to come back
+      if (this._nextRecovery) recovery.hold();
       this._adSkip = makeAdSkip(this._adSkipEnv(video, player));
 
       // Set audio language
@@ -2609,12 +2689,9 @@ class MolotovPanel extends LitElement {
       }
 
       // Event listeners
-      player.on(window.dashjs.MediaPlayer.events.ERROR, (e) => {
-        const errMsg = e.error?.message || e.error || "Erreur de lecture";
-        console.error("[Molotov Panel] Player error:", errMsg);
-        this._playerError = errMsg;
-        this._playerLoading = false;
-        this.requestUpdate();
+      player.on(window.dashjs.MediaPlayer.events.ERROR, ({ error }) => {
+        console.error("[Molotov Panel] Player error:", error);
+        if (this._player === player) recovery.failed(error);
       });
 
       player.on(window.dashjs.MediaPlayer.events.STREAM_INITIALIZED, () => {
@@ -2625,7 +2702,8 @@ class MolotovPanel extends LitElement {
         }
         this._enforceAudioLanguage(player, selectedTrack);
         this._updateTracks();
-        this._startProgressUpdate();
+        if (!this._localMinimized) this._startProgressUpdate();
+        if (isPaused) this._playerLoading = false;
         // A stream of several periods comes here again
         if (this._player !== player || this._placeInterval) return;
         this._placeInterval = setInterval(() => {
@@ -2663,6 +2741,8 @@ class MolotovPanel extends LitElement {
 
       player.on(window.dashjs.MediaPlayer.events.PLAYBACK_ENDED, () => {
         console.log("[Molotov Panel] Playback ended");
+        // Nothing is wrong with a picture that now stands still
+        if (this._player === player) recovery.watch(player, video);
         this._onPlaybackEnded();
       });
 
@@ -2674,7 +2754,7 @@ class MolotovPanel extends LitElement {
       // player is reinitialised or torn down before it fires).
       this._autoplayCheckTimeout = setTimeout(() => {
         this._autoplayCheckTimeout = null;
-        if (video.paused && this._playerLoading) {
+        if (video.paused && this._playerLoading && !isPaused && !recovery.failing) {
           console.log("[Molotov Panel] Autoplay blocked");
           this._showPlayOverlay = true;
           this.requestUpdate();
@@ -2921,6 +3001,8 @@ class MolotovPanel extends LitElement {
 
   _cleanupPlayer() {
     this._stopTellingPlace();
+    this._recovery?.drop();
+    this._recovery = this._nextRecovery = null;
     if (this._updateInterval) {
       clearInterval(this._updateInterval);
       this._updateInterval = null;
@@ -3498,8 +3580,7 @@ class MolotovPanel extends LitElement {
     this._initPlaybackFlags();
 
     try {
-      const mediaContentId = this._buildPlayMediaId(programMediaId);
-      await this._play(entityId, mediaContentId);
+      await this._play(entityId, programMediaId);
     } catch (err) {
       console.error("[Molotov Panel] Play tonight program failed:", err);
       this._playerError = err.message || "Erreur de lecture";
