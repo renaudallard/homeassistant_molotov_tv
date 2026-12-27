@@ -326,6 +326,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         | MediaPlayerEntityFeature.SEARCH_MEDIA
     )
     _attr_state = MediaPlayerState.IDLE
+    # It has the address and the licence token of what the panel plays.
+    _unrecorded_attributes = frozenset({"local_streams"})
 
     def __init__(
         self,
@@ -1160,9 +1162,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 self._attr_media_title = title
 
             # Expose the internal media id, not the signed stream URL, which
-            # would otherwise be persisted in the recorder and visible to
-            # anyone with state access. The frontend receives the URL through
-            # the local_streams attribute instead.
+            # would otherwise be persisted in the recorder. The frontend
+            # receives the URL through the local_streams attribute instead,
+            # which the recorder leaves out.
             self._attr_media_content_id = media_id
             self._attr_media_content_type = self._extract_stream_attrs(asset_data)[
                 "content_type"
