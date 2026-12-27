@@ -121,6 +121,7 @@ from .chromecast import (
     unregister_connection_callback,
 )
 from .const import (
+    CAPTIONED_CHANNELS,
     CAST_FOLLOW_WITHIN,
     CAST_HEALTH_CHECK_INTERVAL,
     CAST_LOST_AFTER,
@@ -2674,9 +2675,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         And whether the programme is a recording, which the receiver searches only
         when told so: a replay has no adverts, nor does a film on OCS or a CINE+
         channel; on Paris Première, M6 and T18, that its breaks are placed by its
-        pictures (placed_breaks), and the sheets of pictures the service keeps of
-        it, for an older one with none in its stream. The panel gets the same for
-        what it plays itself.
+        pictures (placed_breaks); on TF1, TMC, TFX and TF1 Séries Films, that its
+        adverts can have captions (captioned_adverts); and the sheets of pictures
+        the service keeps of it, for an older one with none in its stream. The
+        panel gets the same for what it plays itself.
         """
         kind, video_id, _start_over = self._api.parse_asset_ref(asset_ref)
         if kind == "dvr":
@@ -2690,6 +2692,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     recording["placed_breaks"] = True
                 if str(channel_id) in EDGE_JOINED_CHANNELS:
                     recording["edge_joined"] = True
+                if str(channel_id) in CAPTIONED_CHANNELS:
+                    recording["captioned_adverts"] = True
             sheets = parse_sheets(asset_data.get("thumbnails"))
             if sheets is not None:
                 recording["sheets"] = sheets

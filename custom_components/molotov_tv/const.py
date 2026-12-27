@@ -175,6 +175,10 @@ EDGE_JOINED_CHANNELS = frozenset(
     {"600045", "600058", "600021", "600006", "600027", "600052"}
 )
 
+# TF1, TMC, TFX and TF1 Séries Films: some of their adverts have captions, which do not
+# tell where a recording's programme is back (as etincelle's Playback.kt).
+CAPTIONED_CHANNELS = frozenset({"600046", "600036", "600040", "600067"})
+
 # Paris Première, M6 and T18: a recording's breaks by those blacks are placed by its
 # pictures, from where the programme stops to where it comes back, as checked by eye on
 # every one in November 2026 (as etincelle's Playback.kt). Not TFX, whose programme comes

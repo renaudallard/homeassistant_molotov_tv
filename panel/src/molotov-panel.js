@@ -2642,6 +2642,7 @@ class MolotovPanel extends LitElement {
             recording: myStream.recording,
             separated_breaks: myStream.separated_breaks,
             edge_joined: myStream.edge_joined,
+            captioned_adverts: myStream.captioned_adverts,
             placed_breaks: myStream.placed_breaks,
             sheets: myStream.sheets,
           },
