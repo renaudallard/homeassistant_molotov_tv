@@ -1330,6 +1330,7 @@ class MolotovPanel extends LitElement {
         flex-direction: column;
         align-items: center;
         justify-content: center;
+        min-height: min(320px, 80vh); /* room for the next episode's card */
         background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
       }
 
