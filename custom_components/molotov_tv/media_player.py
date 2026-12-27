@@ -747,6 +747,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     **self._extract_stream_attrs(stream.content.asset_data),
                     **stream.content.custom_data,
                     "media_id": stream.media_id,
+                    "title": stream.content.title,
                     "start": stream.start,
                     "programs": guide_times(self.coordinator.data, stream.media_id),
                 }

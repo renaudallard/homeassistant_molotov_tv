@@ -2527,7 +2527,7 @@ class MolotovPanel extends LitElement {
           url: streamUrl,
           drm: drm,
           start: myStream.start,
-          title: state.attributes.media_title || "En direct",
+          title: myStream.title,
           // What the ad break search needs, as the receiver is given it.
           breakSearch: {
             live_thumbnails_url: myStream.live_thumbnails_url,
