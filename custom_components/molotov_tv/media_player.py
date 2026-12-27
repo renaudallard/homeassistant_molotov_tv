@@ -59,7 +59,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
@@ -121,6 +121,7 @@ from .chromecast import (
     unregister_connection_callback,
 )
 from .const import (
+    CAST_FOLLOW_WITHIN,
     CAST_HEALTH_CHECK_INTERVAL,
     CAST_LOST_AFTER,
     CINEMA_CHANNELS,
@@ -581,9 +582,17 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._cast_finished = None
         if finished and session.content_id and not is_taken:
             had_focus = self._active_cast_target == host
-            self._cast_finished = CastFinished(
+            self._cast_finished = ended = CastFinished(
                 session.content_id, host, had_focus, session.up_next
             )
+
+            @callback
+            def forget(_now: datetime) -> None:
+                if self._cast_finished is ended and not self._removed:
+                    self._cast_finished = None
+                    self.async_write_ha_state()
+
+            async_call_later(self.hass, CAST_FOLLOW_WITHIN, forget)
         if session.stream_id:
             self._get_active_streams().discard(session.stream_id)
         _close_connection(session)

@@ -52,6 +52,9 @@ DEFAULT_SCAN_INTERVAL = timedelta(minutes=15)
 CAST_HEALTH_CHECK_INTERVAL = timedelta(seconds=30)
 # How long a Chromecast may be out of reach before its session is ended
 CAST_LOST_AFTER = timedelta(minutes=2)
+# How long the end of an episode is told to the page that has the next one
+# follow: one that comes back much later is not to start a TV by itself
+CAST_FOLLOW_WITHIN = timedelta(minutes=1)
 CAST_RECONNECT_ATTEMPTS = 3
 CAST_RECONNECT_DELAY = 5  # seconds
 
