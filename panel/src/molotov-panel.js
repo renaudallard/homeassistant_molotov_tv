@@ -2408,7 +2408,9 @@ class MolotovPanel extends LitElement {
   _playResult(result) {
     if (!result.mediaContentId.startsWith("live:")) return this._playEpisode(result, result.title);
     // A channel, or what is on it now, whose title it then has
-    return this._playChannel({ name: result.title, mediaContentId: result.mediaContentId });
+    const id = result.mediaContentId.split(":")[1];
+    const channel = this._channels.find((known) => known.id === id);
+    return this._playChannel({ name: channel?.name ?? result.title, mediaContentId: result.mediaContentId });
   }
 
   _clearSearch() {
