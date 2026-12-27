@@ -85,7 +85,7 @@ Cliquez sur **Configurer** sur l'entrée de l'intégration pour accéder aux par
 2.  Sélectionnez **Molotov TV**.
 3.  Naviguez parmi les dossiers principaux :
     *   **Recherche :** Utilisez la barre de recherche du navigateur de médias ou le clavier virtuel du dossier **Recherche** pour trouver du contenu.
-    *   **En direct :** Voir les programmes en cours de diffusion.
+    *   **En direct :** Voir les programmes en cours de diffusion, vos chaînes favorites d'abord.
     *   **Chaînes :** Parcourir la liste de toutes les chaînes.
     *   **Continuer à regarder :** Reprendre ce que vous avez commencé, sur n'importe quel appareil, du plus récent au plus ancien.
     *   **Enregistrements :** Accéder à vos enregistrements, rangés par émission.
@@ -99,7 +99,7 @@ Une entité `text.molotov_tv_recherche` (ou similaire selon le nom de votre conf
 
 ### Panneau latéral Molotov TV
 L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre latérale de Home Assistant. Ce panneau offre :
-*   **Onglet Direct :** Liste des chaînes avec le programme en cours et les horaires (EPG). Au-dessus, une rangée **Continuer à regarder** montre ce que vous avez commencé, sur n'importe quel appareil ; un clic le reprend où vous l'avez laissé. Elle n'apparaît pas quand il n'y a rien à reprendre. La liste se renouvelle d'elle-même toutes les cinq minutes tant qu'elle est à l'écran, et quand vous y revenez ; une chaîne dont le programme affiché vient de finir se lance en direct.
+*   **Onglet Direct :** Liste des chaînes avec le programme en cours et les horaires (EPG). Vos chaînes favorites viennent d'abord, dans votre ordre : elles se choisissent et se rangent dans l'application Molotov. Au-dessus, une rangée **Continuer à regarder** montre ce que vous avez commencé, sur n'importe quel appareil ; un clic le reprend où vous l'avez laissé. Elle n'apparaît pas quand il n'y a rien à reprendre. La liste se renouvelle d'elle-même toutes les cinq minutes tant qu'elle est à l'écran, et quand vous y revenez ; une chaîne dont le programme affiché vient de finir se lance en direct.
 *   **Onglet Ce soir :** Guide des programmes de la soirée par chaîne avec indicateur de direct. Affiche les programmes commençant entre 20h et minuit, ainsi que ceux commençant avant 20h s'ils se terminent après 21h. En journée, affiche les ~30 chaînes couvertes par l'EPG. Pendant le prime time (à partir de 20h), les programmes en cours de toutes les chaînes abonnées s'ajoutent automatiquement.
 *   **Onglet Enregistrements :** Vos enregistrements, rangés par émission comme dans « Mes vidéos » : une émission s'ouvre sur ses épisodes enregistrés, un enregistrement seul se lit directement.
 *   **Replay par chaîne :** Cliquez sur le bouton "Replay" d'une chaîne pour voir et lire les programmes disponibles en replay ; une série s'ouvre sur ses épisodes. Quand le programme en cours est aussi disponible à la demande, « ⏮ Replay depuis le début » vient en tête.

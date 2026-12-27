@@ -48,6 +48,7 @@ app does the same thing with a UUID it keeps in its `DEVICE_PREFS` store.
 | Search | `GET /papi/v1/search/content?category=top_results&fuzzy=true&query=` |
 | Detail / replays / episodes | `GET /papi/v1/program-details/{channel\|program\|series}/{id}` (`?tabID=id-tab-watch-now` for a series' episodes, `?tabID=id-tab-see-also` for a channel's replays) |
 | Recordings | `GET /papi/v1/my-stuff/status/recordings` ("Mes vidéos": a card per show linking `my-stuff/folder/seriesId/{id}`, or per recording linking `program-details/program/LIVE_…`), then `GET /papi/v1/my-stuff/folder/seriesId/{id}` for a show's recorded episodes. `/dvr/v2/list` answers 404 since November 2026 |
+| Favourite channels | `GET /papi/v1/favorite/channels` (in the account's order; read only) |
 | Playback | `GET /vapi/asset/v1?channelId=&type=live` or `?id=&type={vod\|dvr}` |
 
 `/papi` pages are server-driven: `content.sections[].components[]` cards carry an

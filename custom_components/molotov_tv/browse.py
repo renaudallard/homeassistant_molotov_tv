@@ -58,6 +58,7 @@ from .models import BrowseAsset, EpgData
 from .papi import (
     find_on_demand_copy,
     parse_continue_watching,
+    parse_favourites,
     parse_papi_channel_replays,
     parse_papi_credits_start,
     parse_papi_episodes,
@@ -69,6 +70,8 @@ _LOGGER = logging.getLogger(__name__)
 
 # How long a cast may wait on the episode page for where its credits start.
 CREDITS_LOOKUP_TIMEOUT = 3
+# How long the channels may wait for their order.
+FAVOURITES_TIMEOUT = 3
 
 
 def build_root_browse() -> BrowseMedia:
@@ -517,6 +520,16 @@ async def async_fetch_recordings(
     assets = parse_papi_recordings(data, api)
     _LOGGER.debug("Found %d recordings", len(assets))
     return assets
+
+
+async def async_fetch_favourites(api: MolotovApi) -> list[str] | None:
+    """Fetch the ids of the favourite channels in their order, None if it fails."""
+    try:
+        async with asyncio.timeout(FAVOURITES_TIMEOUT):
+            return parse_favourites(await api.async_get_favourites())
+    except (MolotovApiError, TimeoutError) as err:
+        _LOGGER.warning("Failed to fetch the favourite channels: %r", err)
+        return None
 
 
 async def async_fetch_continue_watching(api: MolotovApi) -> list[BrowseAsset]:

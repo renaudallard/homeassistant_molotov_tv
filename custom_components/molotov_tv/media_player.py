@@ -68,6 +68,7 @@ from .browse import (
     async_fetch_channel_catch_up,
     async_fetch_continue_watching,
     async_fetch_credits_start,
+    async_fetch_favourites,
     async_fetch_program_episodes,
     async_fetch_recordings,
     build_assets_browse,
@@ -165,6 +166,7 @@ from .helpers import (
     discover_cast_targets_blocking,
     extract_host_from_device_info,
     extract_host_from_device_registry,
+    favourites_first,
     find_channel,
     find_current_program,
     find_program,
@@ -359,6 +361,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._recording_cache: tuple[datetime, list[BrowseAsset]] | None = None
         # The guide up to midnight, as last browsed: further than the usual one.
         self._tonight_guide: EpgData | None = None
+        # The ids of the favourite channels, as last known
+        self._favourites: list[str] = []
         # The record buttons offered lately, by the key their browse item plays
         # them with, and when they were offered (see _async_record_actions).
         self._record_actions: dict[str, tuple[datetime, RecordAction]] = {}
@@ -843,7 +847,12 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             return build_root_browse()
 
         if media_content_id == MEDIA_NOW_PLAYING:
-            await self.coordinator.async_request_refresh()
+            favourites, _ = await asyncio.gather(
+                async_fetch_favourites(self._api),
+                self.coordinator.async_request_refresh(),
+            )
+            if favourites is not None:
+                self._favourites = favourites
             data = self.coordinator.data
             if data is None:
                 raise HomeAssistantError("EPG data is not available yet")
@@ -1365,7 +1374,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         _LOGGER.info("Done: %s", action.label)
 
     async def _async_browse_now_playing(self, data: EpgData) -> BrowseMedia:
-        channels = data.channels
+        channels = favourites_first(data.channels, self._favourites)
         if not channels:
             return BrowseMedia(
                 title="En direct",

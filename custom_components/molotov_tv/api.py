@@ -626,6 +626,12 @@ class MolotovApi:
             offset = next_offset
         return {"response": entries}
 
+    async def async_get_favourites(self) -> dict[str, Any]:
+        """Fetch the page that orders the favourite channels."""
+
+        await self.async_ensure_logged_in()
+        return await self._request("GET", "papi/v1/favorite/channels", auth=True)
+
     async def async_get_continue_watching(self) -> dict[str, Any]:
         """Fetch what was begun on any device, the last watched first."""
 

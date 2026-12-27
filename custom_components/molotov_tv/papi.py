@@ -346,6 +346,12 @@ def _as_text(value: Any) -> str | None:
     return value.strip() or None if isinstance(value, str) else None
 
 
+def parse_favourites(data: Any) -> list[str]:
+    """Return the ids of the favourite channels, in the order given to them."""
+    items = _as_list(_as_dict(_as_dict(data).get("content")).get("items"))
+    return [str(item["id"]) for item in items if _as_dict(item).get("id")]
+
+
 def parse_continue_watching(data: Any, api: MolotovApi) -> list[BrowseAsset]:
     """Parse "Continuer à regarder": what was begun, and the episodes that follow."""
     assets: list[BrowseAsset] = []

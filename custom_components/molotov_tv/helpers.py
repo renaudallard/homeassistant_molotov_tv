@@ -326,6 +326,14 @@ def find_channel(data: EpgData | None, channel_id: str) -> EpgChannel | None:
     return None
 
 
+def favourites_first(
+    channels: list[EpgChannel], favourites: list[str]
+) -> list[EpgChannel]:
+    """Return [channels] with the [favourites] first, in their order."""
+    rank = {channel_id: place for place, channel_id in enumerate(favourites)}
+    return sorted(channels, key=lambda ch: rank.get(ch.channel_id, len(favourites)))
+
+
 def find_program(
     data: EpgData | None, channel_id: str, start_ts: int
 ) -> EpgProgram | None:
