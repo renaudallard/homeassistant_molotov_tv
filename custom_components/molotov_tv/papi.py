@@ -69,6 +69,12 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _positive(value: Any) -> int | None:
+    """Value as a whole number of 1 or more, None when it is not one."""
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return int(value) if is_number and 1 <= value < float("inf") else None
+
+
 def _components(data: Any, kind: str) -> list[dict[str, Any]]:
     """What the sections of a page made of [kind] hold."""
     content = _as_dict(_as_dict(data).get("content"))
@@ -137,6 +143,23 @@ def _papi_tags(component: dict[str, Any]) -> list[str]:
     tags = component.get("tags") or _as_dict(component.get("body")).get("tags")
     labels = (_as_dict(tag).get("label") for tag in tags or [])
     return [label for label in labels if isinstance(label, str)]
+
+
+def _percent(value: Any) -> int | None:
+    """Value as how much of a film was watched: at most 100, None for nothing."""
+    percent = _positive(value)
+    return None if percent is None else min(percent, 100)
+
+
+def _papi_progress(component: dict[str, Any]) -> int | None:
+    """What the bar on a card or row says was watched of it."""
+    bar = component.get("progress_bar") or _as_dict(component.get("body")).get(
+        "progress_bar"
+    )
+    # Others run by the clock, on what is on air
+    if _as_dict(bar).get("kind") != "vod":
+        return None
+    return _percent(_as_dict(bar).get("percentage"))
 
 
 def _trk_title(url: str | None) -> str | None:
@@ -229,6 +252,7 @@ def parse_papi_card(component: Any, api: MolotovApi) -> BrowseAsset | None:
             episode_title=subtitle,
             thumbnail=image,
             is_locked=is_locked,
+            progress=_papi_progress(component),
         )
         if program_id.startswith("LIVE_"):
             # An airing, which the service refuses as a replay. The user's
@@ -407,9 +431,11 @@ def parse_continue_watching(data: Any, api: MolotovApi) -> list[BrowseAsset]:
         if not asset_id or not title:
             continue
         kind = "program"
+        offset = _positive(_as_dict(video.get("userProperties")).get("lastOffset"))
+        length = _positive(video.get("playbackDurationSec"))
         if asset_id.startswith("LIVE_"):
             # An airing: one that was begun is the user's recording of it
-            if not _as_dict(video.get("userProperties")).get("lastOffset"):
+            if not offset:
                 continue
             kind = "recording"
         assets.append(
@@ -423,6 +449,9 @@ def parse_continue_watching(data: Any, api: MolotovApi) -> list[BrowseAsset]:
                 episode_id=asset_id,
                 thumbnail=_as_text(program.get("horizontalImage"))
                 or _as_text(program.get("verticalImage")),
+                progress=_percent(offset * 100 // length)
+                if offset and length
+                else None,
             )
         )
     return assets
@@ -468,13 +497,8 @@ def _parse_papi_recording(component: Any, api: MolotovApi) -> BrowseAsset | None
         episode_id=asset_id,
         episode_title=subtitle,
         thumbnail=image,
+        progress=_papi_progress(component),
     )
-
-
-def _positive(value: Any) -> int | None:
-    """Value as a whole number of 1 or more, None when it is not one."""
-    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    return int(value) if is_number and 1 <= value < float("inf") else None
 
 
 def parse_papi_up_next(data: Any, api: MolotovApi) -> UpNext | None:

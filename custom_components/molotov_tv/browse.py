@@ -223,13 +223,15 @@ def asset_browse_child(asset: BrowseAsset, prefix: str) -> BrowseMedia:
             thumbnail=asset.thumbnail or asset.poster,
         )
 
-    payload_data = {
+    payload_data: dict[str, Any] = {
         "url": asset.asset_url,
         "title": asset.title,
         "thumb": asset.thumbnail or asset.poster,
     }
     if asset.description:
         payload_data["desc"] = asset.description
+    if asset.progress:
+        payload_data["progress"] = asset.progress
     payload = encode_asset_payload(payload_data)
     return BrowseMedia(
         title=display_title,
@@ -510,6 +512,8 @@ def episode_browse_child(
     }
     if episode.description:
         payload_data["desc"] = episode.description
+    if episode.progress:
+        payload_data["progress"] = episode.progress
     if from_start:
         payload_data["from_start"] = True
     if resume:

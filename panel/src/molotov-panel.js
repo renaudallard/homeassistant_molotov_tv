@@ -66,6 +66,15 @@ function decodeAssetPayload(mediaContentId) {
   }
 }
 
+// Not an episode to come, nor the one to go on with, which is listed as well.
+const isListed = ({ isToCome, isResume }) => !isToCome && !isResume;
+
+// The episodes [known] once [read] again. When Molotov fails that is none, or no
+// more than what goes with those of a series: they stay as they were.
+function readAgain(known, read) {
+  return known?.some(isListed) && !read.some(isListed) ? known : read;
+}
+
 // What the item of a list plays: the same episode has several ids.
 function playedBy(mediaId) {
   return decodeAssetPayload(mediaId)?.url;
@@ -909,6 +918,7 @@ class MolotovPanel extends LitElement {
 
       .continue-card {
         flex: 0 0 160px;
+        min-width: 0;
         display: flex;
         flex-direction: column;
         justify-content: flex-end;
@@ -924,10 +934,36 @@ class MolotovPanel extends LitElement {
         border-radius: 6px;
       }
 
+      /* Over the foot of the picture, which stays in line with the others */
+      .continue-card img + .progress-line {
+        margin: -15px 6px 6px;
+        z-index: 1;
+        background: rgba(255, 255, 255, 0.5);
+      }
+
       .continue-card span {
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+
+      .progress-line {
+        height: 3px;
+        margin-top: 4px;
+        border-radius: 2px;
+        background: var(--divider-color);
+        overflow: hidden;
+      }
+
+      .progress-line div {
+        height: 100%;
+        background: var(--primary-color);
+      }
+
+      /* These rows take the bar's own colour under the pointer */
+      .replay-item:hover .progress-line div,
+      .episode-item:hover .progress-line div {
+        background: var(--accent-color);
       }
 
       .replay-thumb {
@@ -1791,6 +1827,7 @@ class MolotovPanel extends LitElement {
             title: item.title,
             thumbnail: item.thumbnail,
             description: payload?.desc || null,
+            progress: payload?.progress,
             // A show's folder of recorded episodes, not a recording itself.
             isFolder: Boolean(payload?.folder),
           };
@@ -1919,9 +1956,10 @@ class MolotovPanel extends LitElement {
       return;
     }
 
-    // Fetch episodes if not cached
-    if (!this._recordingEpisodes[recordingId]) {
-      await this._fetchRecordingEpisodes(recording);
+    // Those known are shown while they are read again: what was watched changes
+    const reading = this._fetchRecordingEpisodes(recording);
+    if (!this._recordingEpisodes[recordingId]?.length) {
+      await reading;
       // Left meanwhile: a TV may still play it, this page may not
       if (!this.isConnected && this._isLocalPlayback()) return;
     }
@@ -1950,37 +1988,31 @@ class MolotovPanel extends LitElement {
   }
 
   async _fetchRecordingEpisodes(recording) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
     const recordingId = recording.mediaContentId;
-    this._loadingRecordingEpisodes = { ...this._loadingRecordingEpisodes, [recordingId]: true };
-    this.requestUpdate();
+    const isNew = !this._recordingEpisodes[recordingId]?.length;
+    this._loadingRecordingEpisodes = { ...this._loadingRecordingEpisodes, [recordingId]: isNew };
+    const episodes = await this._readEpisodes(recording, "recording");
+    const kept = readAgain(this._recordingEpisodes[recordingId], episodes);
+    this._recordingEpisodes = { ...this._recordingEpisodes, [recordingId]: kept };
+    this._loadingRecordingEpisodes = { ...this._loadingRecordingEpisodes, [recordingId]: false };
+  }
 
+  // The episodes of [parent], none when it fails.
+  async _readEpisodes(parent, type) {
+    const entityId = this._getEntityId();
+    if (!entityId) return [];
     try {
-      // Browse the recording to get its episodes
       const result = await this.hass.callWS({
         type: "media_player/browse_media",
         entity_id: entityId,
-        media_content_id: recordingId,
-        media_content_type: "recording",
+        media_content_id: parent.mediaContentId,
+        media_content_type: type,
       });
-
-      if (result && result.children) {
-        const episodes = this._parseEpisodeChildren(result.children);
-
-        this._recordingEpisodes = { ...this._recordingEpisodes, [recordingId]: episodes };
-        console.log(`[Molotov Panel] Found ${episodes.length} episodes for recording "${recording.title}"`);
-      } else {
-        this._recordingEpisodes = { ...this._recordingEpisodes, [recordingId]: [] };
-      }
+      return this._parseEpisodeChildren(result?.children || []);
     } catch (err) {
-      console.error("[Molotov Panel] Failed to fetch recording episodes:", err);
-      this._recordingEpisodes = { ...this._recordingEpisodes, [recordingId]: [] };
+      console.error("[Molotov Panel] Failed to fetch episodes:", err);
+      return [];
     }
-
-    this._loadingRecordingEpisodes = { ...this._loadingRecordingEpisodes, [recordingId]: false };
-    this.requestUpdate();
   }
 
   _playRecordingEpisode(episode, parentTitle) {
@@ -2028,6 +2060,7 @@ class MolotovPanel extends LitElement {
       // To come or locked, which its title shows
       isDead: !item.can_play && !item.can_expand,
       description: (isResume ? payload.title : payload?.desc) || null,
+      progress: payload?.progress,
     };
   }
 
@@ -2508,61 +2541,32 @@ class MolotovPanel extends LitElement {
 
     if (this._expandedResults[resultId]) {
       this._expandedResults = { ...this._expandedResults, [resultId]: false };
-      // Read again once opened: the one to go on with changes
-      const { [resultId]: _closed, ...others } = this._resultEpisodes;
-      this._resultEpisodes = others;
       this.requestUpdate();
       return;
     }
 
     this._expandedResults = { ...this._expandedResults, [resultId]: true };
 
-    if (!this._resultEpisodes[resultId]) {
-      await this._fetchResultEpisodes(result);
-    }
-
-    this.requestUpdate();
+    // Those known are shown while they are read again: the one to go on with, and
+    // what was watched, change
+    await this._fetchResultEpisodes(result);
   }
 
   async _fetchResultEpisodes(result) {
-    const entityId = this._getEntityId();
-    if (!entityId) return;
-
     const resultId = result.mediaContentId;
-    this._loadingEpisodes = { ...this._loadingEpisodes, [resultId]: true };
-    this.requestUpdate();
-
-    try {
-      // Browse the search result to get its episodes
-      const browseResult = await this.hass.callWS({
-        type: "media_player/browse_media",
-        entity_id: entityId,
-        media_content_id: resultId,
-        media_content_type: "search_result",
-      });
-
-      if (browseResult && browseResult.children) {
-        const episodes = this._parseEpisodeChildren(browseResult.children);
-
-        this._resultEpisodes = { ...this._resultEpisodes, [resultId]: episodes };
-        console.log(`[Molotov Panel] Found ${episodes.length} episodes for "${result.title}"`);
-      } else {
-        this._resultEpisodes = { ...this._resultEpisodes, [resultId]: [] };
-      }
-    } catch (err) {
-      console.error("[Molotov Panel] Failed to fetch episodes:", err);
-      this._resultEpisodes = { ...this._resultEpisodes, [resultId]: [] };
-    }
-
+    const isNew = !this._resultEpisodes[resultId]?.length;
+    this._loadingEpisodes = { ...this._loadingEpisodes, [resultId]: isNew };
+    const episodes = await this._readEpisodes(result, "search_result");
+    const kept = readAgain(this._resultEpisodes[resultId], episodes);
+    this._resultEpisodes = { ...this._resultEpisodes, [resultId]: kept };
     this._loadingEpisodes = { ...this._loadingEpisodes, [resultId]: false };
-    this.requestUpdate();
   }
 
   // [parents] has the lists shown, by what they are the episodes of.
   _chooseEpisode(episode, parentTitle, parents) {
     const isIt = (other) => other.mediaContentId === episode.mediaContentId;
     const shown = Object.values(parents).find((list) => list.some(isIt)) ?? [episode];
-    let episodes = shown.filter((other) => !other.isToCome && !other.isResume);
+    let episodes = shown.filter(isListed);
     let index = episodes.findIndex(isIt);
     if (episode.isResume) {
       // One of the others, unless Molotov does not list it
@@ -3676,6 +3680,12 @@ class MolotovPanel extends LitElement {
     `;
   }
 
+  // How far along something is (%): what was watched, or on air by the clock.
+  _renderWatched(percent) {
+    if (!(percent > 0)) return "";
+    return html`<div class="progress-line"><div style="width: ${Math.min(percent, 100)}%"></div></div>`;
+  }
+
   _renderContinue() {
     if (this._continue.length === 0) return "";
     return html`
@@ -3694,6 +3704,7 @@ class MolotovPanel extends LitElement {
               ${item.thumbnail
                 ? html`<img src=${item.thumbnail} alt="" loading="lazy" @load=${(e) => (e.target.style.visibility = "")} @error=${(e) => (e.target.style.visibility = "hidden")} />`
                 : ""}
+              ${this._renderWatched(item.progress)}
               <span>${item.title}</span>
             </div>
           `
@@ -3857,6 +3868,7 @@ class MolotovPanel extends LitElement {
             ${recording.description
               ? html`<div class="recording-subtitle">${recording.description}</div>`
               : ""}
+            ${this._renderWatched(recording.progress)}
           </div>
         </div>
         ${isExpanded
@@ -3896,6 +3908,7 @@ class MolotovPanel extends LitElement {
         ${episode.description
           ? html`<div class="episode-desc">${episode.description}</div>`
           : ""}
+        ${this._renderWatched(episode.progress)}
       </div>
     `;
     if (episode.isToCome) {
@@ -3960,6 +3973,7 @@ class MolotovPanel extends LitElement {
         ${result.description
           ? html`<div class="search-result-subtitle">${result.description}</div>`
           : ""}
+        ${this._renderWatched(result.progress)}
       </div>
     `;
     if (result.isDead) {
@@ -4026,6 +4040,7 @@ class MolotovPanel extends LitElement {
               ${current?.description
                 ? html`<div class="program-next">${current.description}</div>`
                 : ""}
+              ${timeRange ? this._renderWatched(((Date.now() - current.start) * 100) / (current.end - current.start)) : ""}
             </div>
           </div>
           <div class="channel-actions">
@@ -4071,6 +4086,7 @@ class MolotovPanel extends LitElement {
         ${replay.description
           ? html`<span class="replay-item-desc">${replay.description}</span>`
           : ""}
+        ${this._renderWatched(replay.progress)}
       </div>
     `;
     if (replay.isDead) return html`<div class="replay-item dead">${about}</div>`;

@@ -92,6 +92,8 @@ class BrowseAsset:
     available_from: datetime | None = None
     available_until: datetime | None = None
     is_locked: bool = False
+    # How much of it was watched (%), None when it was not begun.
+    progress: int | None = None
 
     @property
     def is_dead(self) -> bool:
