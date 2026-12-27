@@ -402,6 +402,18 @@ def guide_airings(data: EpgData | None, media_id: str | None) -> list[Airing]:
     return _airings(channel) if channel else []
 
 
+def title_at(airings: list[Airing], at: float) -> str | None:
+    """The title of the programme on at a time of the day (s), if known.
+
+    A channel cast from the start of a programme begins a few seconds before it.
+    """
+    for moment in (at, at + 60):
+        for start, end, title in airings:
+            if start <= moment < end:
+                return title
+    return None
+
+
 # --- Fubo papi (server-driven page) parsing ---
 
 _PAPI_CHANNEL_RE = re.compile(r"program-details/channel/(\d+)")

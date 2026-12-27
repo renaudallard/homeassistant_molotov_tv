@@ -175,6 +175,7 @@ from .helpers import (
     parse_record_actions,
     parse_sheets,
     split_manual_target,
+    title_at,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
 from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE
@@ -280,7 +281,10 @@ class CastSessionState:
         until = dt_util.utcnow() if self.connected else self.last_seen
         played = (until - self.position_updated_at).total_seconds()
         reached = self.position + max(0.0, played)
-        return min(reached, self.duration) if self.duration else reached
+        # A live channel goes on past any length it was given
+        if self.is_live or not self.duration:
+            return reached
+        return min(reached, self.duration)
 
 
 def _close_connection(session: CastSessionState) -> None:
@@ -303,6 +307,10 @@ async def async_setup_entry(
 
 # How long a record button offered in the browser stays playable.
 RECORD_ACTION_TTL = timedelta(minutes=30)
+
+# How long after it was told the position of a live channel is taken as right: for
+# its first 2 to 11 seconds a device says that it plays hours back.
+POSITION_SETTLES_AFTER = timedelta(seconds=15)
 
 
 class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayerEntity):
@@ -652,6 +660,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.connected = True
                 session.error = None
                 self.async_write_ha_state()
+            self._async_follow_programme(session)
             return
 
         if not connected and now - session.last_seen < CAST_LOST_AFTER:
@@ -674,6 +683,26 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             )
             reason = "Session ended: Chromecast unreachable"
         await self._async_end_session(session, reason)
+
+    @callback
+    def _async_follow_programme(self, session: CastSessionState) -> None:
+        """Give [session] the title of the programme that its live channel shows."""
+        told_at = session.position_updated_at
+        if (
+            session.clock is None
+            or not session.position
+            or told_at is None
+            or dt_util.utcnow() - told_at < POSITION_SETTLES_AFTER
+        ):
+            return
+        airings = guide_airings(self.coordinator.data, session.content_id)
+        title = title_at(airings, session.clock + (session.position_reached() or 0))
+        if title is None or title == session.title:
+            return
+        session.title = title
+        if session.host == self._active_cast_target:
+            self._sync_state_from_session(session)
+        self.async_write_ha_state()
 
     @staticmethod
     def _extract_stream_attrs(asset_data: dict[str, Any]) -> dict[str, Any]:
