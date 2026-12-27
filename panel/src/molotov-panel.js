@@ -7,6 +7,7 @@ import { LitElement, html, css } from "lit-element";
 import { makeAdSkip } from "./ad-skip.js";
 import { PAST_S, Recovery, behindLive } from "./recovery.js";
 import { chosenTrack, rememberTrack, trackNote } from "./tracks.js";
+import { UpNext } from "./up-next.js";
 
 const VERSION = "0.1.22";
 
@@ -65,6 +66,11 @@ function decodeAssetPayload(mediaContentId) {
   }
 }
 
+// What the item of a list plays: the same episode has several ids.
+function playedBy(mediaId) {
+  return decodeAssetPayload(mediaId)?.url;
+}
+
 // What follows an episode in the list it was chosen from, or -1. Recordings and
 // weekly shows are listed from the newest, the seasons of a drama from the last
 // one but the episodes of each in their order, which their numbers tell.
@@ -95,6 +101,9 @@ function nextEpisodeIndex(episodes, index) {
 // programme by the clock for a live stream, with its title if known, or else all
 // of what plays; and whether that is the past of a live one.
 const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0, past: false };
+
+// A TV may put the place counted here right by as much.
+const CORRECTED_S = 10;
 
 // How often the place in what plays here is told to Home Assistant.
 const PLACE_EVERY_MS = 10000;
@@ -601,6 +610,36 @@ class MolotovPanel extends LitElement {
       }
 
       /* Custom controls */
+      .up-next {
+        position: absolute;
+        right: 16px;
+        bottom: 104px;
+        z-index: 1;
+        max-width: min(360px, calc(100% - 32px));
+        box-sizing: border-box;
+        padding: 12px 16px;
+        border-radius: 8px;
+        background: rgba(0, 0, 0, 0.85);
+        color: white;
+      }
+
+      .up-next-label {
+        font-size: 12px;
+        opacity: 0.8;
+      }
+
+      .up-next-title {
+        margin: 4px 0;
+        font-weight: 500;
+      }
+
+      .up-next-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
       .custom-controls {
         position: absolute;
         bottom: 0;
@@ -718,6 +757,7 @@ class MolotovPanel extends LitElement {
         padding: 4px 0;
         min-width: 120px;
         margin-bottom: 8px;
+        z-index: 2;
       }
 
       .track-menu-item {
@@ -1414,6 +1454,9 @@ class MolotovPanel extends LitElement {
     this._localPrograms = [];
     // Of what plays here: on a channel, the last programme known to be on
     this._localTitle = null;
+    // The episode that Molotov says follows it, and its offer
+    this._localNext = null;
+    this._upNext = new UpNext();
     this._openMenu = null; // the menu of tracks that is open
     this._updateInterval = null;
     this._expandedChannels = {};
@@ -1467,6 +1510,7 @@ class MolotovPanel extends LitElement {
     // What was chosen, see _choose
     this._asked = null; // the recovery of the last choice to play here
     this._castLists = new Map(); // the list of each episode cast from here
+    this._castRefused = new Map(); // by host, the episode that nothing is to follow
     this._castEnded = null; // what a cast played to its end last, and where
     this._stopped = []; // the recoveries of what was just stopped
     // Unique session ID for local playback isolation between HA users
@@ -2491,12 +2535,20 @@ class MolotovPanel extends LitElement {
     return this._choose(mediaContentId, shown, list, target);
   }
 
-  // Plays what follows the episode of [list] that ended on [target], there too.
-  // False if nothing does.
-  _playNext(list, target) {
-    const index = list ? nextEpisodeIndex(list.episodes, list.index) : -1;
-    if (!list?.episodes[index]) return false;
-    this._playFrom({ ...list, index }, target);
+  // Plays what follows the episode on [target], there too: the one Molotov has
+  // [named], or else the next in the [list] it was chosen from. False if none.
+  _playNext(list, named, target) {
+    const episodes = list?.episodes ?? [];
+    let index = -1;
+    if (named) {
+      const url = playedBy(named.media_id);
+      index = episodes.findIndex(({ mediaContentId }) => playedBy(mediaContentId) === url);
+    } else if (list) {
+      index = nextEpisodeIndex(episodes, list.index);
+    }
+    if (episodes[index]) this._playFrom({ ...list, index }, target);
+    else if (named) this._choose(named.media_id, { name: "", currentProgram: { title: named.title } }, null, target);
+    else return false;
     return true;
   }
 
@@ -2519,6 +2571,7 @@ class MolotovPanel extends LitElement {
 
     if (myStream?.url && this._localPlaybackInitiated && !isStopped) {
       this._localPrograms = myStream.programs || [];
+      this._localNext = myStream.next || null;
       const streamUrl = myStream.url;
       const drm = myStream.drm;
       const isNext = this._isFor(this._nextRecovery, myStream.media_id);
@@ -2549,6 +2602,7 @@ class MolotovPanel extends LitElement {
         if (isNext || !isSame) {
           this._recovery?.drop();
           this._localTitle = myStream.title;
+          this._upNext = new UpNext();
           const isAsked = this._isFor(this._asked, myStream.media_id);
           this._recovery = isAsked ? this._asked : this._makeRecovery(entityId, myStream.media_id);
           if (isNext) this._nextRecovery = null;
@@ -2573,11 +2627,17 @@ class MolotovPanel extends LitElement {
     }
 
     // An episode that a TV played to its end, not one stopped or lost
-    const { cast_finished: finished, cast_finished_on: host } = state.attributes;
+    const { cast_finished: finished, cast_finished_on: host, cast_finished_next: named } = state.attributes;
     const ended = finished ? `${host} ${finished}` : null;
     const isNews = ended && ended !== this._castEnded;
     this._castEnded = ended;
-    const isFollowed = isNews && this._playNext(this._castLists.get(finished), `cast_next:${encodeURIComponent(host)}`);
+    const isRefused = this._castRefused.get(host) === finished;
+    if (isNews) this._castRefused.delete(host);
+    const isFollowed =
+      isNews &&
+      !isRefused &&
+      this._castLists.has(finished) &&
+      this._playNext(this._castLists.get(finished), named, `cast_next:${encodeURIComponent(host)}`);
 
     // Track cast playback independently
     if (state.attributes.active_casts && Object.keys(state.attributes.active_casts).length > 0) {
@@ -2781,7 +2841,7 @@ class MolotovPanel extends LitElement {
         // Nothing is wrong with a picture that now stands still
         recovery.watch(player, video);
         // Told twice at times, and something else may be looked for already
-        if (!this._nextRecovery) this._playNext(recovery.list, "local");
+        if (!this._nextRecovery && !this._upNext.refused) this._playNext(recovery.list, this._localNext, "local");
       });
 
       // Set initial volume
@@ -2905,8 +2965,58 @@ class MolotovPanel extends LitElement {
     this._localTitle = this._localBar.title || this._localTitle;
     this._paused = video.paused;
     if (this._adSkip) this._adSkip.tick();
+    // Not over another choice, which is waited for, nor before this one is there
+    const { at, end } = this._localBar;
+    const isWaiting = this._nextRecovery || this._playerLoading;
+    if (!isWaiting && this._upNext.tick(this._localNext, at, end, this._paused)) this._playLocalNext();
 
     this.requestUpdate();
+  }
+
+  _playLocalNext() {
+    this._playNext(this._recovery?.list, this._localNext, "local");
+  }
+
+  // The next episode over the credits of this one, and [when] it starts.
+  _renderUpNext(next, when, play, refuse, refusal) {
+    return html`
+      <div class="up-next">
+        <div class="up-next-label">Épisode suivant</div>
+        <div class="up-next-title">${next.title}</div>
+        ${when ? html`<div class="up-next-label">${when}</div>` : ""}
+        <div class="up-next-buttons">
+          <button @click=${play}>Lire maintenant</button>
+          ${refuse ? html`<button class="secondary" @click=${refuse}>${refusal}</button>` : ""}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderLocalNext() {
+    const { next, left } = this._upNext;
+    if (left === null || this._nextRecovery || this._playerError) return "";
+    const refuse = () => {
+      this._upNext.refuse();
+      this.requestUpdate();
+    };
+    return this._renderUpNext(next, `Commence dans ${left} s`, () => this._playLocalNext(), refuse, "Regarder le générique");
+  }
+
+  // On a TV the credits are not cut short: who watches it may not have this page
+  // before them. Only the page that cast an episode has the next one follow.
+  _renderCastNext() {
+    const host = this._castTarget;
+    const next = this._activeCasts[host]?.next;
+    if (!next || this._castTime < next.at || this._castLoading) return "";
+    if (this._castRefused.get(host) === next.after) return "";
+    const list = this._castLists.get(next.after);
+    const play = () => this._playNext(list, next, `cast:${encodeURIComponent(host)}`);
+    if (!this._castLists.has(next.after)) return this._renderUpNext(next, "", play);
+    const refuse = () => {
+      this._castRefused.set(host, next.after);
+      this.requestUpdate();
+    };
+    return this._renderUpNext(next, "Commence à la fin du générique", play, refuse, "Ne pas enchaîner");
   }
 
   _startCastProgressUpdate() {
@@ -2935,6 +3045,12 @@ class MolotovPanel extends LitElement {
       this._castTime = this._castBasePosition + elapsed;
     } else {
       this._castTime = this._castBasePosition || 0;
+    }
+    // Taken back before the credits, it is offered again: not when the TV only
+    // corrects by a little the place counted here
+    const next = this._activeCasts[this._castTarget]?.next;
+    if (next && this._castPositionUpdatedAt && this._castTime < next.at - CORRECTED_S) {
+      this._castRefused.delete(this._castTarget);
     }
     this.requestUpdate();
   }
@@ -3070,6 +3186,8 @@ class MolotovPanel extends LitElement {
     this._adSkip = null;
     this._adOffer = false;
     this._localBar = EMPTY_BAR;
+    this._localNext = null;
+    this._upNext = new UpNext();
 
     this._audioTracks = [];
     this._textTracks = [];
@@ -4011,6 +4129,8 @@ class MolotovPanel extends LitElement {
                 `
               : ""}
 
+            ${this._renderLocalNext()}
+
             <!-- Custom controls -->
             <div class="custom-controls ${this._paused ? "" : "autohide"}">
               <div class="progress-container">
@@ -4113,6 +4233,8 @@ class MolotovPanel extends LitElement {
               <div class="cast-title">${this._castTitle || "En cours de lecture"}</div>
               <div class="cast-target">Sur Chromecast</div>
             </div>
+
+            ${this._renderCastNext()}
 
             <!-- Cast controls -->
             <div class="custom-controls">

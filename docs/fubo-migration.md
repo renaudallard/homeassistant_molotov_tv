@@ -74,7 +74,10 @@ lived, so a fresh manifest is resolved via `/vapi` immediately before each play.
 For an episode, the programme page read beside `/vapi` gives
 `content.player.end_slate.position`, the second the next episode is announced
 as the credits roll. It goes to the receiver as `customData.credits_sec`, and a
-position past it is reported to the playhead as the full duration.
+position past it is reported to the playhead as the full duration. The slate's
+`up-next` content names that episode (`title`, `subtitle`), says how long it is
+offered (`display_duration`) and, in `auto_dismiss_actions`, links its page
+(`program-details/program/VOD_x`).
 The `heartbeat`/`concurrency` endpoints are analytics only and are not required
 to keep a stream alive.
 

@@ -33,7 +33,12 @@ from typing import Any
 from urllib.parse import unquote_plus
 
 from .api import MolotovApi
-from .models import BrowseAsset, RecordAction
+from .const import MEDIA_EPISODE_PREFIX
+from .helpers import encode_asset_payload
+from .models import BrowseAsset, RecordAction, UpNext
+
+# How long the next episode is offered when its page does not say (s).
+_UP_NEXT_WAIT = 10
 
 _PAPI_CHANNEL_RE = re.compile(r"program-details/channel/(\d+)")
 _PAPI_CHANNEL_DETAILS_RE = re.compile(r"channel-details/(\d+)")
@@ -429,29 +434,44 @@ def _parse_papi_recording(component: Any, api: MolotovApi) -> BrowseAsset | None
     )
 
 
-def parse_papi_credits_start(data: Any) -> int | None:
-    """Return when an episode's credits start, in seconds, or None.
+def _positive(value: Any) -> int | None:
+    """Value as a whole number of 1 or more, None when it is not one."""
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return int(value) if is_number and 1 <= value < float("inf") else None
 
-    An episode page's player carries an end slate offering the next episode
-    from [position] seconds into the episode, as its credits roll. A film or
-    the last episode of a show has none.
+
+def parse_papi_up_next(data: Any, api: MolotovApi) -> UpNext | None:
+    """Return the next episode that an episode's page offers, or None.
+
+    Its player carries an end slate that offers it from [position] seconds into
+    the episode, as the credits roll, and goes on to its page by itself after a
+    while. A film or the last episode of a show has none.
     """
     player = _as_dict(_as_dict(_as_dict(data).get("content")).get("player"))
     slate = _as_dict(player.get("end_slate"))
-    position = slate.get("position")
-    if (
-        not isinstance(position, (int, float))
-        or isinstance(position, bool)
-        or position <= 0
-    ):
+    at = _positive(slate.get("position"))
+    if at is None:
         return None
-    for action in slate.get("actions") or []:
-        action = _as_dict(action)
+    for action in _as_list(slate.get("actions")):
+        offer = _as_dict(_as_dict(action).get("content"))
         if (
-            action.get("type") == "show_video_slate"
-            and _as_dict(action.get("content")).get("type") == "up-next"
+            _as_dict(action).get("type") != "show_video_slate"
+            or offer.get("type") != "up-next"
         ):
-            return int(position)
+            continue
+        names = (_papi_text(offer.get("title")), _papi_text(offer.get("subtitle")))
+        title = " - ".join(name for name in names if name) or "Épisode suivant"
+        media_id = None
+        for then in _as_list(offer.get("auto_dismiss_actions")):
+            url = _as_dict(_as_dict(then).get("endpoint")).get("url")
+            match = _PAPI_PROGRAM_RE.search(url) if isinstance(url, str) else None
+            if match and match.group(1).startswith("VOD_"):
+                asset_url = api.build_asset_url("program", match.group(1))
+                payload = encode_asset_payload({"url": asset_url, "title": title})
+                media_id = f"{MEDIA_EPISODE_PREFIX}:{payload}"
+                break
+        wait = _positive(offer.get("display_duration")) or _UP_NEXT_WAIT
+        return UpNext(at, wait, title, media_id)
     return None
 
 

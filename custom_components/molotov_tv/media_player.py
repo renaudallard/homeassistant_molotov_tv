@@ -36,7 +36,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from urllib.parse import parse_qs, quote, unquote
@@ -67,10 +67,10 @@ from .browse import (
     asset_browse_child,
     async_fetch_channel_catch_up,
     async_fetch_continue_watching,
-    async_fetch_credits_start,
     async_fetch_favourites,
     async_fetch_program_episodes,
     async_fetch_recordings,
+    async_fetch_up_next,
     build_assets_browse,
     build_channels_browse,
     build_root_browse,
@@ -177,7 +177,7 @@ from .helpers import (
     split_manual_target,
     title_at,
 )
-from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
+from .models import BrowseAsset, EpgChannel, EpgData, RecordAction, UpNext
 from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE
 from .papi import parse_papi_search, parse_record_actions
 from .playhead import PlaceTeller, choose_start, is_backend_url, read_playhead
@@ -198,9 +198,28 @@ class Content(NamedTuple):
     is_live: bool
     # What its player is told beside the stream
     custom_data: dict[str, Any]
-    # The playback answer, and when the credits start (s)
+    # The playback answer, and the next episode
     asset_data: dict[str, Any]
-    credits_sec: int | None
+    up_next: UpNext | None
+
+    @property
+    def credits_sec(self) -> int | None:
+        """When its credits start (s): a stop past it counts as watched."""
+        return self.up_next.at if self.up_next else None
+
+
+class CastFinished(NamedTuple):
+    """A cast that played to its end, which the panel may follow."""
+
+    content_id: str
+    host: str
+    had_focus: bool
+    up_next: UpNext | None
+
+
+def _tell_next(up_next: UpNext | None, **more: Any) -> dict[str, Any] | None:
+    """What the panel is told of the next episode, None when nothing plays it."""
+    return {**asdict(up_next), **more} if up_next and up_next.media_id else None
 
 
 class LocalStream(NamedTuple):
@@ -240,8 +259,8 @@ class CastSessionState:
     health_unsub: Any = None
     stream_id: str | None = None
     stream_data: dict | None = None
-    # When the episode's credits start (s): a stop past it counts as watched.
-    credits_sec: int | None = None
+    # The next episode, offered once the credits start.
+    up_next: UpNext | None = None
     player_state: MediaPlayerState = MediaPlayerState.IDLE
     # Shown as playing, but the device waits for the stream.
     buffering: bool = False
@@ -379,9 +398,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         # Set once the entity is being removed so late cast-thread callbacks
         # scheduled onto the loop become no-ops.
         self._removed = False
-        # What the last cast to end played, when it played it to its end, on
-        # which host, and whether that had the focus.
-        self._cast_finished: tuple[str, str, bool] | None = None
+        # The last cast to end, when it played to its end
+        self._cast_finished: CastFinished | None = None
 
     @property
     def _focused_session(self) -> CastSessionState | None:
@@ -561,7 +579,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         self._cast_finished = None
         if finished and session.content_id and not is_taken:
             had_focus = self._active_cast_target == host
-            self._cast_finished = (session.content_id, host, had_focus)
+            self._cast_finished = CastFinished(
+                session.content_id, host, had_focus, session.up_next
+            )
         if session.stream_id:
             self._get_active_streams().discard(session.stream_id)
         _close_connection(session)
@@ -595,7 +615,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 position,
                 session.duration or 0.0,
                 session.title,
-                session.credits_sec,
+                session.up_next.at if session.up_next else None,
             )
 
     async def _async_resume_position(
@@ -783,6 +803,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "media_id": stream.media_id,
                     "title": stream.content.title,
                     "start": stream.start,
+                    "next": _tell_next(stream.content.up_next),
                     "programs": guide_airings(self.coordinator.data, stream.media_id),
                 }
             attrs["local_streams"] = local_streams
@@ -806,6 +827,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                         airing[:2]
                         for airing in guide_airings(self.coordinator.data, s.content_id)
                     ],
+                    "next": _tell_next(s.up_next, after=s.content_id),
                 }
                 for host, s in self._cast_sessions.items()
             }
@@ -819,7 +841,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     if session.is_live:
                         attrs["is_live"] = True
         if self._cast_finished:
-            attrs["cast_finished"], attrs["cast_finished_on"], _ = self._cast_finished
+            attrs["cast_finished"] = self._cast_finished.content_id
+            attrs["cast_finished_on"] = self._cast_finished.host
+            attrs["cast_finished_next"] = _tell_next(self._cast_finished.up_next)
 
         return attrs
 
@@ -1041,8 +1065,8 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         Not over something else: the viewer may have chosen it as the last one
         ended, and several pages may ask for the same next one.
         """
-        _, ended_on, had_focus = self._cast_finished or (None, None, False)
-        take_focus = had_focus and ended_on == host
+        ended = self._cast_finished
+        take_focus = ended is not None and ended.had_focus and ended.host == host
 
         async def cast() -> None:
             if host not in self._cast_sessions:
@@ -1130,7 +1154,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 session.title = title
                 session.content_id = media_id
                 session.is_live = is_live
-                session.credits_sec = content.credits_sec
+                session.up_next = content.up_next
                 session.position = start or 0.0
                 session.duration = None
                 session.position_updated_at = None
@@ -1160,7 +1184,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
         try:
             asset_url, title, is_live = self._build_cast_request(media_id)
-            asset_data, credits_sec = await self._async_resolve_stream(asset_url)
+            asset_data, up_next = await self._async_resolve_stream(asset_url)
             # With what the panel needs to look for the ad breaks, as the custom
             # receiver does.
             content = Content(
@@ -1168,7 +1192,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 is_live,
                 self._break_custom_data(asset_url, asset_data),
                 asset_data,
-                credits_sec,
+                up_next,
             )
             start = await self._async_resume_position(media_id, content)
             # Nothing waits from here until the stream is noted
@@ -1192,7 +1216,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 media_id,
                 content,
                 start,
-                PlaceTeller(self.hass, self._entry, self._api, asset_data, credits_sec),
+                PlaceTeller(
+                    self.hass, self._entry, self._api, asset_data, content.credits_sec
+                ),
             )
 
             # Only change entity state if no cast is active
@@ -2161,7 +2187,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         asset_ref, title, is_live = self._build_cast_request(media_id)
         custom_data = self._build_cast_custom_data(media_id)
 
-        asset_data, credits_sec = await self._async_resolve_stream(asset_ref)
+        asset_data, up_next = await self._async_resolve_stream(asset_ref)
         attrs = self._extract_stream_attrs(asset_data)
         if not attrs["stream_url"]:
             raise MolotovApiError("No stream URL found in asset response")
@@ -2174,9 +2200,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             # Do NOT set custom_data["asset_id"]: the receiver appends
             # assetId= to the license URL only for the legacy Molotov
             # endpoint, which would corrupt Fubo's final DRMtoday URL.
-        custom_data.update(self._playhead_custom_data(asset_data, credits_sec))
+        content = Content(title, is_live, custom_data, asset_data, up_next)
+        custom_data.update(self._playhead_custom_data(asset_data, content.credits_sec))
         custom_data.update(self._break_custom_data(asset_ref, asset_data))
-        return Content(title, is_live, custom_data, asset_data, credits_sec)
+        return content
 
     async def _async_cast_media(
         self,
@@ -2241,7 +2268,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                 title=title,
                 content_id=media_id,
                 is_live=is_live,
-                credits_sec=content.credits_sec,
+                up_next=content.up_next,
                 position=0.0,
                 connected=True,
                 player_state=MediaPlayerState.PLAYING,
@@ -2587,15 +2614,15 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
 
     async def _async_resolve_stream(
         self, asset_url: str
-    ) -> tuple[dict[str, Any], int | None]:
-        """Resolve a playback reference, and when its credits start if known.
+    ) -> tuple[dict[str, Any], UpNext | None]:
+        """Resolve a playback reference, and what follows it if known.
 
-        The episode page that says where the credits start is read beside the
-        stream, so a cast does not wait on one after the other.
+        The episode page that says so, and where the credits start, is read
+        beside the stream, so a cast does not wait on one after the other.
         """
         return await asyncio.gather(
             self._api.async_get_asset_stream(asset_url),
-            async_fetch_credits_start(self._api, asset_url),
+            async_fetch_up_next(self._api, asset_url),
         )
 
     def _break_custom_data(

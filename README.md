@@ -114,7 +114,7 @@ L'intégration ajoute automatiquement une entrée **Molotov TV** dans la barre l
 *   **Mode plein écran :** Utilisez le bouton plein écran pour une expérience immersive (la barre latérale se masque automatiquement).
 *   **Navigation libre :** Vous pouvez naviguer dans Home Assistant pendant une lecture sur Chromecast, elle continue. Une lecture locale s'arrête quand vous quittez le panneau.
 *   **Lecture locale + Chromecast :** La lecture locale et le casting sur Chromecast fonctionnent simultanément et indépendamment. Arrêter la lecture locale ne coupe pas le Chromecast et inversement. Le service `media_player.media_stop` arrête le Chromecast sélectionné, et la lecture locale de toutes les pages seulement quand rien n'est casté ; `media_player.turn_off` arrête les deux.
-*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements, replays d'une chaîne ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent, dans le panneau ou sur le Chromecast où passait celui-ci : celui diffusé ou enregistré après lui, ou le numéro suivant quand la série est rangée par numéros, puis la saison suivante, mais pas quand un cast est arrêté ou perdu avant la fin.
+*   **Lecture automatique :** Lors de la lecture d'un épisode de série (enregistrements, replays d'une chaîne ou résultats de recherche), l'épisode suivant se lance automatiquement à la fin du précédent, dans le panneau ou sur le Chromecast où passait celui-ci : celui diffusé ou enregistré après lui, ou le numéro suivant quand la série est rangée par numéros, puis la saison suivante, mais pas quand un cast est arrêté ou perdu avant la fin. Quand Molotov annonce lui-même un épisode suivant, c'est celui-là qui est lu, même après un épisode ouvert seul : une carte le propose dès le générique dans le lecteur du panneau, avec un compte à rebours, et **Lire maintenant** ou **Regarder le générique** y répondent ; ce dernier choix n'enchaîne pas. Sur un Chromecast, le générique n'est pas coupé : l'épisode suivant commence à la fin, sauf avec **Ne pas enchaîner**. C'est la page qui a lancé l'épisode qui le demande : elle doit rester ouverte et à l'écran jusque-là.
 
 ### Multi-utilisateurs
 La lecture locale est isolée par session de navigateur grâce à un identifiant de session unique :
@@ -212,6 +212,7 @@ Le code suit une structure modulaire :
 *   **`panel/src/molotov-panel.js`** : Panneau LitElement frontend.
 *   **`panel/src/recovery.js`** : Reprise de la lecture dans le panneau après une erreur.
 *   **`panel/src/tracks.js`** : Audio et sous-titres choisis dans le panneau, retenus par le navigateur.
+*   **`panel/src/up-next.js`** : Épisode suivant proposé pendant le générique, et son compte à rebours.
 
 ## 🛠️ Avancé
 

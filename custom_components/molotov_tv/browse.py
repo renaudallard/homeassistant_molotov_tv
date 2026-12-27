@@ -54,22 +54,22 @@ from .const import (
     MEDIA_SEARCH_RESULT_PREFIX,
 )
 from .helpers import encode_asset_payload
-from .models import BrowseAsset, EpgData
+from .models import BrowseAsset, EpgData, UpNext
 from .papi import (
     find_on_demand_copy,
     parse_continue_watching,
     parse_favourites,
     parse_papi_channel_replays,
-    parse_papi_credits_start,
     parse_papi_episodes,
     parse_papi_on_air,
     parse_papi_recordings,
+    parse_papi_up_next,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-# How long a cast may wait on the episode page for where its credits start.
-CREDITS_LOOKUP_TIMEOUT = 3
+# How long a stream may wait for what follows it (see async_fetch_up_next).
+UP_NEXT_TIMEOUT = 3
 # How long the channels may wait for their order.
 FAVOURITES_TIMEOUT = 3
 
@@ -542,18 +542,18 @@ async def async_fetch_continue_watching(api: MolotovApi) -> list[BrowseAsset]:
     return parse_continue_watching(data, api)
 
 
-async def async_fetch_credits_start(api: MolotovApi, asset_url: str) -> int | None:
-    """Return when the credits of the episode [asset_url] plays start, if known."""
+async def async_fetch_up_next(api: MolotovApi, asset_url: str) -> UpNext | None:
+    """Return what follows the episode [asset_url] plays, and from when, if known."""
     vod_id = api.vod_id(asset_url)
     if vod_id is None:
         return None
     try:
-        async with asyncio.timeout(CREDITS_LOOKUP_TIMEOUT):
+        async with asyncio.timeout(UP_NEXT_TIMEOUT):
             page = await api.async_get_program_details(vod_id)
     except (MolotovApiError, TimeoutError) as err:
-        _LOGGER.debug("No credits start for %s: %s", vod_id, err)
+        _LOGGER.debug("Nothing known to follow %s: %s", vod_id, err)
         return None
-    return parse_papi_credits_start(page)
+    return parse_papi_up_next(page, api)
 
 
 async def async_fetch_program_episodes(

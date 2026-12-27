@@ -99,6 +99,18 @@ class BrowseAsset:
         return self.is_locked or self.asset_type == "airing"
 
 
+@dataclass(frozen=True, slots=True)
+class UpNext:
+    """The next episode, which Molotov offers as the credits of one start."""
+
+    # When these start, and how long the offer waits before it is taken (s)
+    at: int
+    wait: int
+    title: str
+    # None when its page does not say what plays it
+    media_id: str | None
+
+
 @dataclass(slots=True)
 class RecordAction:
     """A record button of a programme page: its label and the call it makes.
