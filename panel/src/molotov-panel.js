@@ -1592,6 +1592,8 @@ class MolotovPanel extends LitElement {
     document.addEventListener("click", this._boundOnDocumentClick);
     document.addEventListener("visibilitychange", this._boundRenewChannels);
     this._renewInterval = setInterval(this._boundRenewChannels, 30000);
+    // Put back by Home Assistant, which takes away a page long hidden
+    if (this._castPlaying) this._startCastProgressUpdate();
   }
 
   disconnectedCallback() {
