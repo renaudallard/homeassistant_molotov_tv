@@ -171,14 +171,13 @@ from .helpers import (
     guide_airings,
     parse_fubo_epg,
     parse_manual_targets,
-    parse_papi_search,
-    parse_record_actions,
     parse_sheets,
     split_manual_target,
     title_at,
 )
 from .models import BrowseAsset, EpgChannel, EpgData, RecordAction
 from .pages import SIGNAL_PAGE_LOST, SIGNAL_PAGE_PLACE
+from .papi import parse_papi_search, parse_record_actions
 from .playhead import PlaceTeller, choose_start, is_backend_url, read_playhead
 from .storage import ResumePositionStore
 

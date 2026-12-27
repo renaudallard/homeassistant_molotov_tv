@@ -95,7 +95,7 @@ class MolotovSearchText(TextEntity):
 
         # Perform search and store results in shared cache
         try:
-            from .helpers import parse_papi_search
+            from .papi import parse_papi_search
 
             data = await self._api.async_search(value)
             results = parse_papi_search(data, self._api)

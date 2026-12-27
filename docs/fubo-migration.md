@@ -82,10 +82,10 @@ to keep a stream alive.
 - `api.py` — the Fubo HTTP client (auth, `/epg`, `/papi`, `/vapi`) over a
   provider-agnostic transport (single 401 refresh-and-retry, 5xx/429 backoff).
 - `coordinator.py` — one `/epg` fetch → `EpgData`.
-- `helpers.py` — `parse_fubo_epg`, the papi card parser
+- `helpers.py` — `parse_fubo_epg` and the RFC3339 branch of `parse_timestamp`.
+- `papi.py` — the papi card parser
   (`parse_papi_card`/`parse_papi_sections`/`parse_papi_search`),
-  `parse_papi_episodes`, `parse_papi_channel_replays`, `parse_papi_recordings`,
-  and the RFC3339 branch of `parse_timestamp`.
+  `parse_papi_episodes`, `parse_papi_channel_replays`, `parse_papi_recordings`.
 - `media_player.py` — resolves playback via `/vapi` and builds the receiver
   `customData` (`_extract_stream_attrs`).
 - `browse.py` — maps Fubo pages into the existing four-folder tree.

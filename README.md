@@ -197,7 +197,8 @@ Le code suit une structure modulaire :
 *   **`config_flow.py`** : Flux de configuration (liaison par code + options).
 *   **`api.py`** : Client HTTP Molotov avec retry automatique et gestion des tokens.
 *   **`coordinator.py`** : Coordinateur HA pour les mises à jour EPG, parsing des données brutes. Le guide arrive par pages de 100 chaînes, toutes lues.
-*   **`helpers.py`** : Identifiant d'appareil, parsing (timestamps, images, programmes EPG, assets) et découverte des cibles de cast.
+*   **`helpers.py`** : Identifiant d'appareil, parsing (timestamps, images, programmes EPG) et découverte des cibles de cast.
+*   **`papi.py`** : Lecture des pages de Molotov (cartes, épisodes, replays, enregistrements, recherche).
 *   **`browse.py`** : Construction de l'arborescence du navigateur de médias.
 *   **`media_player.py`** : Entité media player HA, casting, lecture locale.
 *   **`pages.py`** : Pages du panneau qui lisent un flux dans leur navigateur, pour le libérer quand elles disparaissent et recevoir la position de lecture.

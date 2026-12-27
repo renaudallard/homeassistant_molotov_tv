@@ -53,8 +53,9 @@ from .const import (
     MEDIA_SEARCH_PREFIX,
     MEDIA_SEARCH_RESULT_PREFIX,
 )
-from .helpers import (
-    encode_asset_payload,
+from .helpers import encode_asset_payload
+from .models import BrowseAsset, EpgData
+from .papi import (
     find_on_demand_copy,
     parse_continue_watching,
     parse_papi_channel_replays,
@@ -63,7 +64,6 @@ from .helpers import (
     parse_papi_on_air,
     parse_papi_recordings,
 )
-from .models import BrowseAsset, EpgData
 
 _LOGGER = logging.getLogger(__name__)
 
