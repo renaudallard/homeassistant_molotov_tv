@@ -32,6 +32,7 @@ import asyncio
 import logging
 import string
 from collections import Counter
+from collections.abc import Awaitable
 from dataclasses import replace
 from typing import Any
 
@@ -39,6 +40,7 @@ from homeassistant.components.media_player import BrowseMedia, MediaClass
 
 from .api import MolotovApi, MolotovApiError
 from .const import (
+    MEDIA_AIRING_PREFIX,
     MEDIA_CHANNEL_PREFIX,
     MEDIA_CHANNELS,
     MEDIA_CONTINUE,
@@ -57,21 +59,22 @@ from .helpers import encode_asset_payload
 from .models import BrowseAsset, EpgData, UpNext
 from .papi import (
     find_on_demand_copy,
+    has_airings_to_come,
     parse_continue_watching,
     parse_favourites,
+    parse_papi_airings_to_come,
     parse_papi_channel_replays,
     parse_papi_episodes,
     parse_papi_on_air,
     parse_papi_recordings,
+    parse_papi_resume,
     parse_papi_up_next,
 )
 
 _LOGGER = logging.getLogger(__name__)
 
-# How long a stream may wait for what follows it (see async_fetch_up_next).
-UP_NEXT_TIMEOUT = 3
-# How long the channels may wait for their order.
-FAVOURITES_TIMEOUT = 3
+# How long a stream or a list may wait for what it can do without (s).
+EXTRA_TIMEOUT = 3
 
 
 def build_root_browse() -> BrowseMedia:
@@ -470,12 +473,34 @@ async def async_fetch_channel_catch_up(
     return assets, find_on_demand_copy(episodes, name)
 
 
+def airing_browse_child(airing: BrowseAsset) -> BrowseMedia:
+    """Build the browse entry of an episode to come, which opens on its recording."""
+    payload = encode_asset_payload(
+        {"asset": airing.program_id, "title": airing.title, "desc": airing.description}
+    )
+    words = ("À venir", airing.description, airing.title)
+    return BrowseMedia(
+        title=" - ".join(word for word in words if word),
+        media_class=MediaClass.VIDEO,
+        media_content_id=f"{MEDIA_AIRING_PREFIX}:{payload}",
+        media_content_type=MEDIA_AIRING_PREFIX,
+        can_play=False,
+        can_expand=True,
+        thumbnail=airing.thumbnail,
+    )
+
+
 def episode_browse_child(
-    episode: BrowseAsset, *, title: str | None = None, from_start: bool = False
+    episode: BrowseAsset,
+    *,
+    title: str | None = None,
+    from_start: bool = False,
+    resume: bool = False,
 ) -> BrowseMedia:
     """Build the browse entry of an on-demand episode.
 
     [from_start] plays it from its beginning, wherever it was left before.
+    [resume] marks the one to go on with, listed before them all.
     """
     payload_data: dict[str, Any] = {
         "url": episode.asset_url,
@@ -487,6 +512,8 @@ def episode_browse_child(
         payload_data["desc"] = episode.description
     if from_start:
         payload_data["from_start"] = True
+    if resume:
+        payload_data["resume"] = True
     payload = encode_asset_payload(payload_data)
     if title is None:
         title = episode.title
@@ -522,14 +549,24 @@ async def async_fetch_recordings(
     return assets
 
 
+async def _async_extra(
+    request: Awaitable[Any], name: str, level: int = logging.DEBUG
+) -> Any:
+    """Return the answer to [request], None when it cannot be had in time."""
+    try:
+        async with asyncio.timeout(EXTRA_TIMEOUT):
+            return await request
+    except (MolotovApiError, TimeoutError) as err:
+        _LOGGER.log(level, "Failed to fetch %s: %r", name, err)
+        return None
+
+
 async def async_fetch_favourites(api: MolotovApi) -> list[str] | None:
     """Fetch the ids of the favourite channels in their order, None if it fails."""
-    try:
-        async with asyncio.timeout(FAVOURITES_TIMEOUT):
-            return parse_favourites(await api.async_get_favourites())
-    except (MolotovApiError, TimeoutError) as err:
-        _LOGGER.warning("Failed to fetch the favourite channels: %r", err)
-        return None
+    page = await _async_extra(
+        api.async_get_favourites(), "the favourite channels", logging.WARNING
+    )
+    return None if page is None else parse_favourites(page)
 
 
 async def async_fetch_continue_watching(api: MolotovApi) -> list[BrowseAsset]:
@@ -547,12 +584,9 @@ async def async_fetch_up_next(api: MolotovApi, asset_url: str) -> UpNext | None:
     vod_id = api.vod_id(asset_url)
     if vod_id is None:
         return None
-    try:
-        async with asyncio.timeout(UP_NEXT_TIMEOUT):
-            page = await api.async_get_program_details(vod_id)
-    except (MolotovApiError, TimeoutError) as err:
-        _LOGGER.debug("Nothing known to follow %s: %s", vod_id, err)
-        return None
+    page = await _async_extra(
+        api.async_get_program_details(vod_id), f"what follows {vod_id}"
+    )
     return parse_papi_up_next(page, api)
 
 
@@ -562,21 +596,41 @@ async def async_fetch_program_episodes(
     program_id: str,
     title: str | None,
 ) -> BrowseMedia:
-    """Fetch and display all episodes for a series."""
+    """Fetch and display a series: the episode to go on with, all there are, and
+    those to come."""
+
+    def tab(name: str) -> Awaitable[Any]:
+        # The series id is the program_id, so no channel id is needed.
+        return api.async_get_program_details(program_id, kind="series", tab=name)
+
+    async def watch_now() -> list[BrowseAsset]:
+        try:
+            return parse_papi_episodes(await tab("id-tab-watch-now"), api)
+        except MolotovApiError as err:
+            _LOGGER.warning("Failed to fetch series episodes: %s", err)
+            return []
+
+    episodes, about, upcoming = await asyncio.gather(
+        watch_now(),
+        _async_extra(tab("id-tab-about"), f"the page of series {program_id}"),
+        _async_extra(tab("id-tab-upcoming"), f"what is to come of {program_id}"),
+    )
+    _LOGGER.debug("Found %d episodes for series %s", len(episodes), program_id)
+
     children: list[BrowseMedia] = []
-
-    try:
-        # Fubo series carry their catch-up episodes on a watch-now tab; the
-        # series id is the program_id, so no channel id is needed.
-        data = await api.async_get_program_details(
-            program_id, kind="series", tab="id-tab-watch-now"
-        )
-        episodes = parse_papi_episodes(data, api)
-        _LOGGER.debug("Found %d episodes for series %s", len(episodes), program_id)
-
-        children.extend(episode_browse_child(episode) for episode in episodes)
-    except MolotovApiError as err:
-        _LOGGER.warning("Failed to fetch series episodes: %s", err)
+    if resume := parse_papi_resume(about):
+        label, asset_id = resume
+        episode = next((ep for ep in episodes if ep.program_id == asset_id), None)
+        # A recording is played as such: only the list says that it is one
+        if episode is None and asset_id.startswith("VOD_"):
+            url = api.build_asset_url("program", asset_id)
+            episode = BrowseAsset(title=title or label, asset_url=url)
+        if episode:
+            children.append(episode_browse_child(episode, title=label, resume=True))
+    children.extend(episode_browse_child(episode) for episode in episodes)
+    if has_airings_to_come(about):
+        airings = parse_papi_airings_to_come(upcoming, api)
+        children.extend(airing_browse_child(airing) for airing in airings)
 
     if not children:
         children.append(note_browse_child("Aucun épisode disponible"))

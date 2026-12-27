@@ -65,6 +65,22 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def _components(data: Any, kind: str) -> list[dict[str, Any]]:
+    """What the sections of a page made of [kind] hold."""
+    content = _as_dict(_as_dict(data).get("content"))
+    return [
+        component
+        for section in map(_as_dict, _as_list(content.get("sections")))
+        if section.get("component_type") == kind
+        for component in _as_list(section.get("components"))
+        if isinstance(component, dict)
+    ]
+
+
 def _papi_text(node: Any) -> str | None:
     if isinstance(node, dict):
         text = node.get("text")
@@ -236,27 +252,52 @@ def parse_papi_episodes(data: Any, api: MolotovApi) -> list[BrowseAsset]:
     air now is as well: it is left out, being watched on its channel.
     """
     episodes: list[BrowseAsset] = []
-    content = data.get("content") if isinstance(data, dict) else None
-    sections = content.get("sections") if isinstance(content, dict) else None
-    if not isinstance(sections, list):
-        return episodes
-    for section in sections:
-        if not isinstance(section, dict):
-            continue
-        if str(section.get("component_type") or "") != "list-item-wide":
-            continue
-        for component in section.get("components") or []:
-            asset = parse_papi_card(component, api)
-            if asset is not None and asset.program_id and asset.asset_url:
-                asset.asset_type = "episode"
-                episodes.append(asset)
+    for component in _components(data, "list-item-wide"):
+        asset = parse_papi_card(component, api)
+        if asset is not None and asset.program_id and asset.asset_url:
+            asset.asset_type = "episode"
+            episodes.append(asset)
     return episodes
+
+
+def has_airings_to_come(data: Any) -> bool:
+    """Whether a series' page has a tab that lists them."""
+    return any(tab.get("slug") == "tab-upcoming" for tab in _components(data, "tab"))
+
+
+def parse_papi_airings_to_come(data: Any, api: MolotovApi) -> list[BrowseAsset]:
+    """Parse that tab: each airing, described by when it starts and its length."""
+    airings: list[BrowseAsset] = []
+    for component in _components(data, "list-item-wide"):
+        asset = parse_papi_card(component, api)
+        if asset is None or not (asset.program_id or "").startswith("LIVE_"):
+            continue
+        # Whatever its tags say, there is nothing to play yet
+        asset.asset_type, asset.asset_url = "airing", ""
+        notes = (_papi_text(component.get(key)) for key in ("info", "subtitle"))
+        asset.description = " • ".join(note for note in notes if note) or None
+        airings.append(asset)
+    return airings
+
+
+def parse_papi_resume(data: Any) -> tuple[str, str] | None:
+    """Return the words of the button that a series' page has to go on watching
+    it ("Reprendre S1 E3"), and the id of the episode it opens."""
+    meta = _as_dict(_as_dict(_as_dict(data).get("content")).get("metadata"))
+    for cta in map(_as_dict, _as_list(meta.get("ctas"))):
+        label = _papi_text(cta.get("text"))
+        if cta.get("id") != "id-play-mre-button" or label is None:
+            continue
+        for url in _on_click_urls(cta):
+            if match := _PAPI_PROGRAM_RE.search(url):
+                return label, match.group(1)
+    return None
 
 
 def _on_click_urls(node: Any) -> list[str]:
     actions = _as_dict(_as_dict(node).get("actions"))
     urls: list[str] = []
-    for item in actions.get("on_click") or []:
+    for item in _as_list(actions.get("on_click")):
         url = _as_dict(_as_dict(item).get("endpoint")).get("url")
         if isinstance(url, str) and url:
             urls.append(url)
@@ -341,10 +382,6 @@ def parse_papi_recordings(data: Any, api: MolotovApi) -> list[BrowseAsset]:
             if asset is not None:
                 assets.append(asset)
     return assets
-
-
-def _as_list(value: Any) -> list[Any]:
-    return value if isinstance(value, list) else []
 
 
 def _as_text(value: Any) -> str | None:

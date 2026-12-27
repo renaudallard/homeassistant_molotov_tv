@@ -32,6 +32,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -134,6 +135,7 @@ from .const import (
     LIVE_PICTURE_EVERY_S,
     LIVE_PLACED_CHANNELS,
     MAX_CONCURRENT_STREAMS,
+    MEDIA_AIRING_PREFIX,
     MEDIA_CAST_NEXT_PREFIX,
     MEDIA_CAST_PREFIX,
     MEDIA_CHANNEL_PREFIX,
@@ -920,6 +922,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         if media_content_id.startswith(f"{MEDIA_PROGRAM_EPISODES_PREFIX}:"):
             return await self._async_browse_program_episodes(media_content_id)
 
+        if media_content_id.startswith(f"{MEDIA_AIRING_PREFIX}:"):
+            return await self._async_browse_airing(media_content_id)
+
         if media_content_id.startswith(f"{MEDIA_EPISODE_PREFIX}:"):
             return await self._async_browse_cast_targets(data, media_content_id)
 
@@ -1379,6 +1384,46 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
             self._record_actions[key] = (now, action)
             found.append((key, action))
         return found
+
+    async def _async_record_children(
+        self, asset_id: str, is_upcoming: bool
+    ) -> list[BrowseMedia]:
+        """Build the browse entries that record an airing."""
+        choices: list[tuple[str, str]] = []
+        for key, action in await self._async_record_actions(asset_id):
+            stop = "stop" in str(action.payload.get("action_name", "")).lower()
+            title = f"{'⏹' if stop else '⏺'} {action.label}"
+            choices.append((title, f"{MEDIA_RECORD_ACTION_PREFIX}:{key}"))
+        if not choices:
+            media_id = f"{MEDIA_RECORD_PREFIX}:{asset_id}:{'1' if is_upcoming else '0'}"
+            choices.append(("⏺ Programmer l'enregistrement", media_id))
+        return [
+            BrowseMedia(
+                title=title,
+                media_class=MediaClass.VIDEO,
+                media_content_id=media_id,
+                media_content_type=MEDIA_RECORD_PREFIX,
+                can_play=True,
+                can_expand=False,
+            )
+            for title, media_id in choices
+        ]
+
+    async def _async_browse_airing(self, media_content_id: str) -> BrowseMedia:
+        """Browse what records an episode to come."""
+        payload = decode_asset_payload_from_media_id(media_content_id) or {}
+        asset_id = payload.get("asset")
+        if not isinstance(asset_id, str) or not re.fullmatch(r"LIVE_\w+", asset_id):
+            raise HomeAssistantError("Invalid airing ID")
+        return BrowseMedia(
+            title=str(payload.get("title") or asset_id),
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=media_content_id,
+            media_content_type=MEDIA_AIRING_PREFIX,
+            can_play=False,
+            can_expand=True,
+            children=await self._async_record_children(asset_id, True),
+        )
 
     async def _async_record_action(self, key: str) -> None:
         """Make the call of a record button offered in the browser."""
@@ -1914,34 +1959,9 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
         targets = await self._async_get_cast_targets()
         children: list[BrowseMedia] = []
 
-        record_actions = (
-            await self._async_record_actions(record_asset_id) if record_asset_id else []
-        )
-        for key, action in record_actions:
-            stop = "stop" in str(action.payload.get("action_name", "")).lower()
-            children.append(
-                BrowseMedia(
-                    title=f"{'⏹' if stop else '⏺'} {action.label}",
-                    media_class=MediaClass.VIDEO,
-                    media_content_id=f"{MEDIA_RECORD_ACTION_PREFIX}:{key}",
-                    media_content_type=MEDIA_RECORD_PREFIX,
-                    can_play=True,
-                    can_expand=False,
-                )
-            )
-        if record_asset_id and not record_actions:
-            children.append(
-                BrowseMedia(
-                    title="⏺ Programmer l'enregistrement",
-                    media_class=MediaClass.VIDEO,
-                    media_content_id=(
-                        f"{MEDIA_RECORD_PREFIX}:{record_asset_id}:"
-                        f"{'1' if record_upcoming else '0'}"
-                    ),
-                    media_content_type=MEDIA_RECORD_PREFIX,
-                    can_play=True,
-                    can_expand=False,
-                )
+        if record_asset_id:
+            children += await self._async_record_children(
+                record_asset_id, record_upcoming
             )
 
         for target in targets:

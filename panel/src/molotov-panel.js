@@ -1120,6 +1120,19 @@ class MolotovPanel extends LitElement {
         color: var(--text-primary-color);
       }
 
+      .episode-item.to-come,
+      .episode-item.to-come:hover {
+        background: var(--card-background-color);
+        color: var(--primary-text-color);
+        cursor: default;
+      }
+
+      .episodes-heading {
+        margin-top: 6px;
+        font-size: 13px;
+        font-weight: 500;
+      }
+
       .episode-thumb {
         width: 80px;
         height: 45px;
@@ -1996,19 +2009,25 @@ class MolotovPanel extends LitElement {
 
   _parseEpisodeChildren(children) {
     return children
-      .filter((item) => /^(episode|recording):/.test(item.media_content_id))
+      .filter((item) => /^(episode|recording|airing):/.test(item.media_content_id))
       .map((item) => this._parseItem(item));
   }
 
   _parseItem(item) {
+    const payload = decodeAssetPayload(item.media_content_id);
+    // Of a series: to come, or the one to go on with, listed before them all
+    const isToCome = item.media_content_id.startsWith("airing:");
+    const isResume = Boolean(payload?.resume);
     return {
       mediaContentId: item.media_content_id,
-      title: item.title,
+      title: isToCome ? payload?.title : item.title,
       thumbnail: item.thumbnail,
+      isToCome,
+      isResume,
       isSeries: item.media_content_id.startsWith("program_episodes:"),
       // To come or locked, which its title shows
       isDead: !item.can_play && !item.can_expand,
-      description: decodeAssetPayload(item.media_content_id)?.desc || null,
+      description: (isResume ? payload.title : payload?.desc) || null,
     };
   }
 
@@ -2371,6 +2390,20 @@ class MolotovPanel extends LitElement {
     );
   }
 
+  _renderRecordButton(programId) {
+    return html`
+      <button
+        class="replay-btn ${this._record?.id === programId ? "expanded" : ""}"
+        title="Enregistrer"
+        aria-label="Enregistrer"
+        @click=${(e) => this._toggleRecord(e, programId)}
+        @keydown=${(e) => e.stopPropagation()}
+      >
+        <ha-icon icon="mdi:record-rec"></ha-icon>
+      </button>
+    `;
+  }
+
   _renderRecordChoices(programId) {
     if (this._record?.id !== programId) return "";
     const { choices, nothing } = this._record;
@@ -2475,6 +2508,9 @@ class MolotovPanel extends LitElement {
 
     if (this._expandedResults[resultId]) {
       this._expandedResults = { ...this._expandedResults, [resultId]: false };
+      // Read again once opened: the one to go on with changes
+      const { [resultId]: _closed, ...others } = this._resultEpisodes;
+      this._resultEpisodes = others;
       this.requestUpdate();
       return;
     }
@@ -2525,8 +2561,16 @@ class MolotovPanel extends LitElement {
   // [parents] has the lists shown, by what they are the episodes of.
   _chooseEpisode(episode, parentTitle, parents) {
     const isIt = (other) => other.mediaContentId === episode.mediaContentId;
-    const episodes = Object.values(parents).find((list) => list.some(isIt)) ?? [episode];
-    return this._playFrom({ episodes, index: episodes.findIndex(isIt), parentTitle }, this._selectedTarget);
+    const shown = Object.values(parents).find((list) => list.some(isIt)) ?? [episode];
+    let episodes = shown.filter((other) => !other.isToCome && !other.isResume);
+    let index = episodes.findIndex(isIt);
+    if (episode.isResume) {
+      // One of the others, unless Molotov does not list it
+      const url = playedBy(episode.mediaContentId);
+      index = episodes.findIndex((other) => playedBy(other.mediaContentId) === url);
+      if (index < 0) [episodes, index] = [[{ ...episode, title: episode.description }], 0];
+    }
+    return this._playFrom({ episodes, index, parentTitle }, this._selectedTarget);
   }
 
   _playFrom(list, target) {
@@ -3741,15 +3785,7 @@ class MolotovPanel extends LitElement {
         </div>
         ${isPast
           ? ""
-          : html`<button
-              class="replay-btn ${this._record?.id === programId ? "expanded" : ""}"
-              title="Enregistrer"
-              aria-label="Enregistrer"
-              @click=${(e) => this._toggleRecord(e, programId)}
-              @keydown=${(e) => e.stopPropagation()}
-            >
-              <ha-icon icon="mdi:record-rec"></ha-icon>
-            </button>`}
+          : this._renderRecordButton(programId)}
       </div>
       ${this._renderRecordChoices(programId)}
     `;
@@ -3839,28 +3875,44 @@ class MolotovPanel extends LitElement {
         ${isLoading
           ? html`<div class="episodes-loading">Chargement des episodes...</div>`
           : episodes.length > 0
-          ? episodes.map(
-              (episode) => html`
-                <div
-                  class="episode-item"
-                  role="button"
-                  tabindex="0"
-                  @click=${() => play(episode)}
-                  @keydown=${(e) => this._activateOnKey(e, () => play(episode))}
-                >
-                  ${episode.thumbnail
-                    ? html`<img class="episode-thumb" src=${episode.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
-                    : ""}
-                  <div class="episode-info">
-                    <div class="episode-title">${episode.title}</div>
-                    ${episode.description
-                      ? html`<div class="episode-desc">${episode.description}</div>`
-                      : ""}
-                  </div>
-                </div>
-              `
-            )
+          ? episodes.map((episode, i) => [
+              episode.isToCome && !episodes[i - 1]?.isToCome
+                ? html`<div class="episodes-heading">À venir</div>`
+                : "",
+              this._renderEpisode(episode, play),
+            ])
           : html`<div class="episodes-empty">Aucun episode disponible</div>`}
+      </div>
+    `;
+  }
+
+  _renderEpisode(episode, play) {
+    const about = html`
+      ${episode.thumbnail
+        ? html`<img class="episode-thumb" src=${episode.thumbnail} loading="lazy" @load=${(e) => (e.target.style.display = "")} @error=${(e) => (e.target.style.display = "none")} />`
+        : ""}
+      <div class="episode-info">
+        <div class="episode-title">${episode.title}</div>
+        ${episode.description
+          ? html`<div class="episode-desc">${episode.description}</div>`
+          : ""}
+      </div>
+    `;
+    if (episode.isToCome) {
+      return html`
+        <div class="episode-item to-come">${about} ${this._renderRecordButton(episode.mediaContentId)}</div>
+        ${this._renderRecordChoices(episode.mediaContentId)}
+      `;
+    }
+    return html`
+      <div
+        class="episode-item"
+        role="button"
+        tabindex="0"
+        @click=${() => play(episode)}
+        @keydown=${(e) => this._activateOnKey(e, () => play(episode))}
+      >
+        ${episode.isResume ? html`<ha-icon icon="mdi:play"></ha-icon>` : ""} ${about}
       </div>
     `;
   }
@@ -3978,14 +4030,7 @@ class MolotovPanel extends LitElement {
           </div>
           <div class="channel-actions">
             ${current?.end > Date.now()
-              ? html`<button
-                  class="replay-btn ${this._record?.id === channel.mediaContentId ? "expanded" : ""}"
-                  title="Enregistrer"
-                  aria-label="Enregistrer"
-                  @click=${(e) => this._toggleRecord(e, channel.mediaContentId)}
-                >
-                  <ha-icon icon="mdi:record-rec"></ha-icon>
-                </button>`
+              ? this._renderRecordButton(channel.mediaContentId)
               : ""}
             <button
               class="replay-btn ${isExpanded ? "expanded" : ""}"
