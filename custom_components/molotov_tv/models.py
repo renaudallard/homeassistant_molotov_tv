@@ -47,6 +47,10 @@ class EpgProgram:
     asset_id: str | None = None
 
 
+# When a programme of a channel starts and ends (s), and its title.
+Airing = tuple[int, int, str]
+
+
 @dataclass(slots=True)
 class EpgChannel:
     """Represents an EPG channel entry."""
@@ -56,8 +60,8 @@ class EpgChannel:
     display_number: int | None = None
     poster: str | None = None
     programs: list[EpgProgram] = field(default_factory=list)
-    # The start and end (s) of the last ones that are over (see keep_aired).
-    aired: list[list[int]] = field(default_factory=list)
+    # The last ones that are over (see keep_aired).
+    aired: list[Airing] = field(default_factory=list)
 
 
 @dataclass(slots=True)

@@ -44,7 +44,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import MolotovApi
 from .const import LIVE_WINDOW, MEDIA_LIVE_PREFIX, MEDIA_PROGRAM_PREFIX
-from .models import BrowseAsset, EpgChannel, EpgData, EpgProgram, RecordAction
+from .models import Airing, BrowseAsset, EpgChannel, EpgData, EpgProgram, RecordAction
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -350,19 +350,23 @@ def find_current_program(channel: EpgChannel, now: datetime) -> EpgProgram | Non
     return None
 
 
-def _program_times(channel: EpgChannel) -> list[list[int]]:
-    """When each programme of a channel starts and ends (s), those over included."""
+def _airings(channel: EpgChannel) -> list[Airing]:
+    """The programmes of a channel, those over included."""
     return [
         *channel.aired,
         *(
-            [int(program.start.timestamp()), int(program.end.timestamp())]
+            (
+                int(program.start.timestamp()),
+                int(program.end.timestamp()),
+                program.title,
+            )
             for program in channel.programs
         ),
     ]
 
 
 def keep_aired(data: EpgData, before: EpgData | None) -> None:
-    """Keep the times of the programmes that a new guide no longer has.
+    """Keep the programmes that a new guide no longer has.
 
     A guide goes from now on, while a live channel can be watched from behind.
     The start of a programme is corrected once it has begun, and the one before
@@ -383,19 +387,19 @@ def keep_aired(data: EpgData, before: EpgData | None) -> None:
             ),
             start,
         )
-        aired = [t for t in _program_times(known) if t[0] < min(start, planned)]
+        aired = [a for a in _airings(known) if a[0] < min(start, planned)]
         if aired and (aired[-1][1] > start or aired[-1][1] == planned):
-            aired[-1] = [aired[-1][0], start]
-        channel.aired = [times for times in aired if times[1] > since]
+            aired[-1] = (aired[-1][0], start, aired[-1][2])
+        channel.aired = [airing for airing in aired if airing[1] > since]
 
 
-def guide_times(data: EpgData | None, media_id: str | None) -> list[list[int]]:
-    """When the programmes of the live channel that [media_id] plays start and end."""
+def guide_airings(data: EpgData | None, media_id: str | None) -> list[Airing]:
+    """The programmes of the live channel that [media_id] plays."""
     kind, _, rest = (media_id or "").partition(":")
     if kind not in (MEDIA_LIVE_PREFIX, MEDIA_PROGRAM_PREFIX):
         return []
     channel = find_channel(data, rest.split(":", 1)[0])
-    return _program_times(channel) if channel else []
+    return _airings(channel) if channel else []
 
 
 # --- Fubo papi (server-driven page) parsing ---

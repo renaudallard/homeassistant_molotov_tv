@@ -92,8 +92,8 @@ function nextEpisodeIndex(episodes, index) {
 }
 
 // What a progress bar runs over and where playback is in it, in seconds: a
-// programme by the clock for a live stream, or else all of what plays; and
-// whether that is the past of a live one.
+// programme by the clock for a live stream, with its title if known, or else all
+// of what plays; and whether that is the past of a live one.
 const EMPTY_BAR = { live: false, start: 0, end: 0, at: 0, past: false };
 
 // How often the place in what plays here is told to Home Assistant.
@@ -110,12 +110,12 @@ function onAirId(mediaId) {
 }
 
 // The bar of a live channel at a time of the day, over the programme that is on
-// then: programs are the [start, end] of those of the channel. One cast from
-// its start begins a few seconds before it, where none may be known.
+// then: programs are the [start, end, title] of those of the channel. One cast
+// from its start begins a few seconds before it, where none may be known.
 function liveBar(at, programs, past) {
   const on = (time) => programs.find(([start, end]) => start <= time && time < end);
-  const [start, end] = on(at) || on(at + 60) || [0, 0];
-  return { live: true, start, end, at, past };
+  const [start, end, title] = on(at) || on(at + 60) || [0, 0];
+  return { live: true, start, end, title, at, past };
 }
 
 class MolotovPanel extends LitElement {
@@ -1410,8 +1410,10 @@ class MolotovPanel extends LitElement {
     this._textTracks = [];
     this._selectedAudioIndex = -1;
     this._selectedTextIndex = -1;
-    // The [start, end] (s) of the programmes of the channel played here
+    // The [start, end (s), title] of the programmes of the channel played here
     this._localPrograms = [];
+    // Of what plays here: on a channel, the last programme known to be on
+    this._localTitle = null;
     this._openMenu = null; // the menu of tracks that is open
     this._updateInterval = null;
     this._expandedChannels = {};
@@ -2527,7 +2529,6 @@ class MolotovPanel extends LitElement {
           url: streamUrl,
           drm: drm,
           start: myStream.start,
-          title: myStream.title,
           // What the ad break search needs, as the receiver is given it.
           breakSearch: {
             live_thumbnails_url: myStream.live_thumbnails_url,
@@ -2545,6 +2546,7 @@ class MolotovPanel extends LitElement {
         // of an earlier choice, or of the last one, its answer lost with the link.
         if (isNext || !isSame) {
           this._recovery?.drop();
+          this._localTitle = myStream.title;
           const isAsked = this._isFor(this._asked, myStream.media_id);
           this._recovery = isAsked ? this._asked : this._makeRecovery(entityId, myStream.media_id);
           if (isNext) this._nextRecovery = null;
@@ -2898,6 +2900,7 @@ class MolotovPanel extends LitElement {
     if (!video || !this._player) return;
 
     this._localBar = this._readLocalBar();
+    this._localTitle = this._localBar.title || this._localTitle;
     this._paused = video.paused;
     if (this._adSkip) this._adSkip.tick();
 
@@ -4075,7 +4078,7 @@ class MolotovPanel extends LitElement {
             ${shown?.name || (this._localBar.live ? "En direct" : "")}
           </div>
           <div class="now-playing-program">
-            ${this._streamData?.title || shown?.currentProgram?.title || ""}
+            ${this._localTitle || shown?.currentProgram?.title || ""}
           </div>
         </div>
       </div>

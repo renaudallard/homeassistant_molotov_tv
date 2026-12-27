@@ -168,7 +168,7 @@ from .helpers import (
     find_channel,
     find_current_program,
     find_program,
-    guide_times,
+    guide_airings,
     parse_fubo_epg,
     parse_manual_targets,
     parse_papi_search,
@@ -751,7 +751,7 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "media_id": stream.media_id,
                     "title": stream.content.title,
                     "start": stream.start,
-                    "programs": guide_times(self.coordinator.data, stream.media_id),
+                    "programs": guide_airings(self.coordinator.data, stream.media_id),
                 }
             attrs["local_streams"] = local_streams
 
@@ -770,7 +770,10 @@ class MolotovTvMediaPlayer(CoordinatorEntity[MolotovEpgCoordinator], MediaPlayer
                     "skip_to": s.skip_to,
                     "clock": s.clock,
                     "tracks": list_tracks(s.tracks, s.active_tracks),
-                    "programs": guide_times(self.coordinator.data, s.content_id),
+                    "programs": [
+                        airing[:2]
+                        for airing in guide_airings(self.coordinator.data, s.content_id)
+                    ],
                 }
                 for host, s in self._cast_sessions.items()
             }
