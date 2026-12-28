@@ -6,7 +6,7 @@
 import { LitElement, html, css } from "lit-element";
 import { makeAdSkip } from "./ad-skip.js";
 import { PAST_S, Recovery, behindLive } from "./recovery.js";
-import { chosenTrack, rememberTrack, trackNote } from "./tracks.js";
+import { chosenTrack, endSubtitles, rememberTrack, trackNote } from "./tracks.js";
 import { UpNext } from "./up-next.js";
 
 const VERSION = "0.1.22";
@@ -2811,6 +2811,8 @@ class MolotovPanel extends LitElement {
           saveLastMediaSettingsForCurrentStreamingSession: false,
         },
       });
+
+      player.on(window.dashjs.MediaPlayer.events.MANIFEST_LOADED, ({ data }) => endSubtitles(data, player));
 
       // Configure DRM if present
       const drm = this._streamData.drm;
