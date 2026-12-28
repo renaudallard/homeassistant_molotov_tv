@@ -33,17 +33,24 @@ import json
 import logging
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import instance_id
 from homeassistant.util import dt as dt_util
+from zeroconf import AddressResolverIPv4, IPVersion, ServiceInfo
+from zeroconf import Error as ZeroconfError
 
 from .const import LIVE_WINDOW, MEDIA_LIVE_PREFIX, MEDIA_PROGRAM_PREFIX
 from .models import Airing, EpgChannel, EpgData, EpgProgram
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long a Chromecast has to tell its IPv4 address (ms): those tried took up
+# to 1.7 s.
+IPV4_TIMEOUT = 2000
 
 
 # --- Backend identity ---
@@ -422,6 +429,33 @@ def title_at(airings: list[Airing], at: float) -> str | None:
 # --- Cast discovery helpers ---
 
 
+def _cast_address(zconf: Any, info: Any) -> str:
+    """Return the address of a Chromecast, its IPv4 one if it has one.
+
+    With the IPv6 one alone heard so far, discovery makes do with it, and a device
+    that is in the options too, by its name and IPv4 address, would be listed twice.
+    """
+    if ":" not in info.host:
+        return info.host
+    for service in info.services:
+        # One known by its address alone has no name to ask for
+        if not (name := getattr(service, "name", None)):
+            continue
+        announced = ServiceInfo("_googlecast._tcp.local.", name)
+        announced.load_from_cache(zconf)
+        # A group can still be announced by the device that led it before
+        if not announced.server or info.host not in announced.parsed_scoped_addresses():
+            continue
+        try:
+            resolver = AddressResolverIPv4(announced.server)
+            if resolver.request(zconf, IPV4_TIMEOUT):
+                return resolver.parsed_addresses(IPVersion.V4Only)[0]
+        # Also raised for a server whose name is not one of the local network
+        except ZeroconfError as err:
+            _LOGGER.debug("No IPv4 address for %s: %s", info.host, err)
+    return info.host
+
+
 def discover_cast_targets_blocking(zconf: Any) -> list[str]:
     """Return the Chromecasts announced on the network, as name=host.
 
@@ -443,18 +477,19 @@ def discover_cast_targets_blocking(zconf: Any) -> list[str]:
     browser.start_discovery()
     try:
         time.sleep(DISCOVER_TIMEOUT)
-        devices = list(browser.devices.values())
+        devices = [info for info in list(browser.devices.values()) if info.host]
     finally:
         browser.stop_discovery()
+    # All at once, for one that does not answer to hold up no other
+    with ThreadPoolExecutor(len(devices) or 1) as pool:
+        hosts = list(pool.map(lambda info: _cast_address(zconf, info), devices))
     targets: list[str] = []
-    for info in devices:
-        if not info.host:
-            continue
+    for info, host in zip(devices, hosts, strict=True):
         # Strip the separators that split_manual_target uses (= and @) so a
         # name containing one does not corrupt the alias=host round-trip.
         name = (info.friendly_name or "").replace("=", " ").replace("@", " ").strip()
-        targets.append(f"{name}={info.host}" if name else str(info.host))
-        _LOGGER.debug("Discovered: %s at %s", name, info.host)
+        targets.append(f"{name}={host}" if name else host)
+        _LOGGER.debug("Discovered: %s at %s", name, host)
     return targets
 
 
