@@ -39,6 +39,7 @@ from .chromecast import (
     MolotovCastError,
     attempt_reconnect,
     get_cast_connection,
+    get_cast_duration,
     is_cast_connected,
     notify_connection_status,
     remove_active_cast,
@@ -205,8 +206,17 @@ def _send_media_command(mc: Any, command: str, **values: Any) -> None:
         )
 
 
-def _seek(mc: Any, position: float) -> None:
-    _send_media_command(mc, "SEEK", currentTime=position, resumeState="PLAYBACK_START")
+def _seek(host: str, conn: CastConnection, position: float) -> None:
+    """Move what plays on [host] to [position], where it stays paused if it was.
+
+    Never to the very end of a film: paused there, it starts over once resumed,
+    instead of ending.
+    """
+    mc = conn.cast.media_controller
+    duration = get_cast_duration(host)
+    if duration and not mc.status.stream_type_is_live:
+        position = min(position, max(0, duration - 1))
+    _send_media_command(mc, "SEEK", currentTime=position)
 
 
 def _cast_control(host: str, action: str, *args: Any) -> bool:
@@ -255,7 +265,7 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
             notify_connection_status(host, False)
             remove_active_cast(host, conn)
         elif action == "seek" and args:
-            _seek(mc, args[0])
+            _seek(host, conn, args[0])
         elif action == "select_tracks" and args:
             # pychromecast only sends one
             _send_media_command(mc, "EDIT_TRACKS_INFO", activeTrackIds=args[0])
@@ -266,13 +276,13 @@ def _cast_control(host: str, action: str, *args: Any) -> bool:
         elif action == "skip_forward" and args:
             status = mc.status
             if status and status.adjusted_current_time is not None:
-                _seek(mc, status.adjusted_current_time + args[0])
+                _seek(host, conn, status.adjusted_current_time + args[0])
             else:
                 _LOGGER.warning("Cannot skip forward: no current position")
         elif action == "skip_back" and args:
             status = mc.status
             if status and status.adjusted_current_time is not None:
-                _seek(mc, max(0, status.adjusted_current_time - args[0]))
+                _seek(host, conn, max(0, status.adjusted_current_time - args[0]))
             else:
                 _LOGGER.warning("Cannot skip back: no current position")
         elif action == "volume_up" and args:

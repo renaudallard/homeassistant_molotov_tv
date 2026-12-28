@@ -4475,19 +4475,15 @@ class MolotovPanel extends LitElement {
   }
 
   async _toggleCastPlayPause() {
+    await this._castControl(this._castPaused ? "media_play" : "media_pause");
+  }
+
+  async _castControl(service) {
     const entityId = this._getEntityId();
     if (!entityId) return;
 
     try {
-      if (this._castPaused) {
-        await this.hass.callService("media_player", "media_play", {
-          entity_id: entityId,
-        });
-      } else {
-        await this.hass.callService("media_player", "media_pause", {
-          entity_id: entityId,
-        });
-      }
+      await this.hass.callService("media_player", service, { entity_id: entityId });
     } catch (err) {
       console.error("[Molotov Panel] Play/pause cast failed:", err);
     }
@@ -4525,7 +4521,11 @@ class MolotovPanel extends LitElement {
   // enough for a browser whose clock is late.
   async _castSeekLive() {
     const live = this._castTime + Date.now() / 1000 - this._castBar().at;
-    await this._castMove(live, "media_seek", { seek_position: live + 3600 });
+    const moved = this._castMove(live, "media_seek", { seek_position: live + 3600 });
+    // A move leaves it paused, which this page may not know yet. Not after the
+    // answer: another TV may have the focus by then.
+    this._castControl("media_play");
+    await moved;
   }
 
   // On or back by some seconds: presses in a row add up before the TV answers.

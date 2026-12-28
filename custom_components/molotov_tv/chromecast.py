@@ -810,14 +810,14 @@ def _cast_switch_media_blocking(
 
 
 def get_cast_duration(host: str) -> float | None:
-    """The duration of what was cast last, None until it is loaded."""
+    """The duration of what was cast last, None until it has played."""
     conn = get_cast_connection(host)
     if not conn:
         return None
     status = conn.cast.media_controller.status
-    # While it loads, the duration is still that of what played before
+    # Until then, the duration may be that of what played before
     if status.content_id != conn.last_asset_url or not (
-        status.player_is_playing or status.player_is_paused
+        conn.seen and (status.player_is_playing or status.player_is_paused)
     ):
         return None
     return status.duration if status.duration and status.duration > 0 else None
