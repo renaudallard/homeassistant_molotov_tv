@@ -3336,11 +3336,7 @@ class MolotovPanel extends LitElement {
     // Not when the programme on air is not known: it would be the window's start
     if (this._localBar.start || !this._localBar.live) this._localSeekTo(this._localBar.start);
   }
-  _localSeekLive() {
-    this._player?.seekToOriginalLive();
-    // Not left standing there after a pause, as on a Chromecast
-    this._player?.play();
-  }
+  _localSeekLive() { this._player?.seekToOriginalLive(); }
   _localSkipBack30() { this._localSeek(-30); }
   _localSkipBack10() { this._localSeek(-10); }
   _localSkipForward30() { this._localSeek(30); }
@@ -4477,13 +4473,10 @@ class MolotovPanel extends LitElement {
   }
 
   async _toggleCastPlayPause() {
-    await this._castControl(this._castPaused ? "media_play" : "media_pause");
-  }
-
-  async _castControl(service) {
     const entityId = this._getEntityId();
     if (!entityId) return;
 
+    const service = this._castPaused ? "media_play" : "media_pause";
     try {
       await this.hass.callService("media_player", service, { entity_id: entityId });
     } catch (err) {
@@ -4523,11 +4516,7 @@ class MolotovPanel extends LitElement {
   // enough for a browser whose clock is late.
   async _castSeekLive() {
     const live = this._castTime + Date.now() / 1000 - this._castBar().at;
-    const moved = this._castMove(live, "media_seek", { seek_position: live + 3600 });
-    // A move leaves it paused, which this page may not know yet. Not after the
-    // answer: another TV may have the focus by then.
-    this._castControl("media_play");
-    await moved;
+    await this._castMove(live, "media_seek", { seek_position: live + 3600 });
   }
 
   // On or back by some seconds: presses in a row add up before the TV answers.
